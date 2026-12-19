@@ -19,23 +19,25 @@ Foundation Models on iOS) perform classification and direct grounded field
 extraction. Deterministic host code owns same-source admission, fail-open
 prefiltering, advisory structural analysis, strict JSON and Unicode-scalar span
 validation, exact 64-bit integer money normalization across 33 currencies,
-account resolution (backed by 69 built-in financial app profiles), 4-signal
-cross-source reconciliation & duplicate detection, persistence gating, and
-body-free tombstones.
+account resolution against the local owned account catalog (with automatic
+account creation enabled under `persistence-policy/2`), duplicate detection,
+persistence gating, and body-free tombstones. The repo also ships the
+synchronized 69-entry `app-catalog.json` asset and the standalone
+`CrossSourceMerger` 4-signal reconciliation component (`reconciliation.py`).
 
 ## System overview
 
 ```mermaid
 flowchart LR
     A["Immutable alert + config"] --> B["Same-source admission"]
-    B --> C["sms-prefilter/1"]
+    B --> C["alert-prefilter/2"]
     C -->|"exclude"| T1["tombstoned_excluded (body purged)"]
     C -->|"pass"| D["Advisory analyzer (alert-analysis/3)"]
     D --> E["Local SLM extractor (alert-extractor/2)"]
     E --> F["Strict JSON + Unicode-scalar grounding"]
     F -->|"valid none"| T2["tombstoned_none (body purged)"]
     F -->|"abstain / invalid / runtime error"| R["Review (review-case/2)"]
-    F -->|"valid posted"| G["Account resolution + 4-signal reconciliation"]
+    F -->|"valid posted"| G["Account resolution + duplicate assessment"]
     G -->|"resolved & clear"| P["Transactions (atomic settlement)"]
     G -->|"unresolved / ambiguous / duplicate"| R
 ```
@@ -111,7 +113,7 @@ ignored `PRIVATE_DATA/sms_processing/`.
 
 | Subcommand | Purpose | Guide |
 |---|---|---|
-| `prefilter [--text "<sms>"]` | Run `sms-prefilter/1` on a string or stdin | [Architecture](docs/ARCHITECTURE.md) |
+| `prefilter [--text "<sms>"]` | Run `alert-prefilter/2` on a string or stdin | [Architecture](docs/ARCHITECTURE.md) |
 | `sync-native-assets [--manifest-only] [--check]` | Manifest build/verify wrapper | [Architecture](docs/ARCHITECTURE.md) |
 | `build-corpus [--config <path>]` | Build or reuse the canonical corpus run | [Workbench](docs/WORKBENCH.md) |
 | `migrate-secure-workbench` | Migrate plaintext `workbench.sqlite3` to SQLCipher `workbench-v2.sqlite3` | [Workbench](docs/WORKBENCH.md) |

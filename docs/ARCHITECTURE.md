@@ -1,8 +1,8 @@
 # Unified Alert Processing Architecture
 
-StillCent processes financial alerts (SMS, app notifications, and wallet events)
-on-device using a single unified contract release (`stillcent.alert-pipeline/2`)
-shared across Python, Android
+StillCent processes financial alerts (`sms`, `app_notification`, and
+`email_notification`) on-device using a single unified contract release
+(`stillcent.alert-pipeline/2`) shared across Python, Android
 ([stillcent-android](https://github.com/stillcent/stillcent-android),
 `llama.cpp` + GGUF), and iOS
 ([stillcent-ios](https://github.com/stillcent/stillcent-ios),
@@ -11,22 +11,24 @@ Apple `FoundationModels` guided generation).
 The local small language model (SLM) performs semantic classification and
 source-grounded extraction. Deterministic host code enforces admission,
 prefiltering, strict JSON/Unicode-scalar validation, exact 64-bit integer money
-handling across 33 currencies, account resolution (with 69 built-in app
-profiles), 4-signal cross-source reconciliation & duplicate detection,
-persistence gating, and body-free tombstones.
+handling across 33 currencies, account resolution against the caller-supplied
+owned account catalog, duplicate detection, persistence gating, and body-free
+tombstones. The synchronized 69-entry `app-catalog.json` asset and the
+standalone `CrossSourceMerger` 4-signal reconciliation module
+(`reconciliation.py`) are distributed alongside the pipeline.
 
 ## End-to-end pipeline stages
 
 ```mermaid
 flowchart TD
-    A["1. Same-source admission (same-source-admission/1)"] --> B["2. Fail-open prefilter (sms-prefilter/1)"]
+    A["1. Same-source admission (same-source-admission/1)"] --> B["2. Fail-open prefilter (alert-prefilter/2)"]
     B -->|"exclude"| E1["tombstoned_excluded (body cleared)"]
     B -->|"pass"| C["3. Advisory analyzer (alert-analysis/3)"]
     C --> D["4. SLM extraction (alert-extractor/2 or apple-fm-flat/2)"]
     D --> F["5. Strict parse + Unicode-scalar grounding"]
     F -->|"valid none"| E2["tombstoned_none (body cleared)"]
     F -->|"abstain / invalid / error / cancelled"| R["Review (stillcent.review-case/2)"]
-    F -->|"valid posted"| G["6. Account resolution + 4-signal reconciliation"]
+    F -->|"valid posted"| G["6. Account resolution + duplicate check"]
     G -->|"resolved & clear"| T["Transactions (atomic persistence + settlement)"]
     G -->|"unresolved / ambiguous / duplicate"| R
 ```
@@ -44,7 +46,7 @@ are integrity checks only, never source identities. Conformance vectors live in
 
 ### 2. Deterministic fail-open prefilter (`src/stillcent_sms/prefilter.py`)
 
-`sms-prefilter/1` inspects only the immutable SMS body (never sender, metadata,
+`alert-prefilter/2` inspects only the immutable alert body (never sender, metadata,
 or model state) and excludes unambiguously non-transactional messages before
 model invocation:
 
@@ -67,12 +69,15 @@ All 75 cross-platform conformance vectors live in
 
 `DeterministicSmsAnalyzer` (`stillcent.alert-analysis/3`, behavior
 `stillcent.structural-sms-analyzer/2`) uses configured profiles
-(`core-en`, `india`, `currency`) and `app-catalog.json`
-(`stillcent.app-catalog/1`, 69 built-in financial app profiles) to detect
+(`core-en`, `india`, `currency`) to detect
 candidate amounts, directions, accounts, counterparties, payment rails, and
 risk cues (`failure`, `negation`, `pending`, `due`, `request`, `expectation`,
 `authorization_hold`, etc.). Output is strictly advisory (`advisory_evidence`
 in `stillcent.alert-extractor-input/2`)—never an allowlist or validity gate.
+Separately, `configs/sms_processing/profiles/app-catalog.json`
+(`stillcent.app-catalog/1`, 69 built-in financial app profiles) is synchronized
+for native apps and validated by contract tests, though not currently loaded by
+the Python analyzer.
 
 ### 4. Local SLM extraction (`configs/sms_processing/`)
 
@@ -135,34 +140,38 @@ annotation/workbench validation) enforces exact scalar coordinates:
 Failed validations salvage independently grounded fields into `ReviewCase` via
 `collect_grounded_extractor_fields` without ever promoting invalid output.
 
-### 6. Account resolution, 4-signal reconciliation & routing (`account_resolution.py`, `reconciliation.py`, `processing.py`)
+### 6. Account resolution, duplicate window & routing (`account_resolution.py`, `processing.py`)
 
 - **Account resolution** (`stillcent.account-resolution-profile/2`):
-  `resolve_account` checks the local owned account catalog (`bank_account`,
-  `card`, `vpa`). Under `stillcent.persistence-policy/2`,
+  `resolve_account` checks the caller-supplied local owned account catalog
+  (`bank_account`, `card`, `vpa`). Under `stillcent.persistence-policy/2`,
   `requires_unique_existing_account` is `false`, `allows_automatic_account_creation`
   is `true`, and `allows_source_app_account_fallback` is `true` (while
-  `allows_default_account_fallback` remains `false`). Ambiguous matches still
-  route to Review.
-- **4-signal reconciliation & duplicate windows** (`reconciliation.py`, `DUPLICATE_WINDOW_MS = 300_000`):
-  `assess_duplicate` checks persisted `idempotency_key` / `source_event_key`
-  (`already_persisted`), known transaction fingerprints, and
-  `is_within_duplicate_window` matching `(account_id, direction, minor_units,
-  currency)` within `+/-300,000 ms` (5 min), excluding the current `source_id`
-  and `operation_id`. Cross-source reconciliation uses configured windows from
-  `profiles/persistence-policy.json`: tight `300,000 ms` (5 min), ambiguous
-  review `21,600,000 ms` (6 h), extended `86,400,000 ms` (24 h), embedded-time
-  tolerance `300,000 ms` (5 min) / max lag `172,800,000 ms` (48 h), and UTR
-  `604,800,000 ms` (7 d). Opposite-direction reversals and different-account
-  transfers do not collide.
+  `allows_default_account_fallback` remains `false`). `resolve_or_create_catalog_account`
+  can still return unresolved/missing when no account reference or source-app
+  fallback is available, and `evaluate_persistence` requires `UNIQUELY_RESOLVED`.
+- **Duplicate detection** (`DUPLICATE_WINDOW_MS = 300_000`):
+  `ExtractionCoordinator` invokes `assess_duplicate`, checking persisted
+  `idempotency_key` / `source_event_key` (`already_persisted`), known
+  transaction fingerprints, and `is_within_duplicate_window` matching
+  `(account_id, direction, minor_units, currency)` within `+/-300,000 ms`
+  (5 min), excluding the current `source_id` and `operation_id`.
+  Opposite-direction reversals and different-account transfers do not collide.
+- **Standalone 4-signal reconciliation (`reconciliation.py`)**:
+  `CrossSourceMerger` is implemented as a separate reconciliation component (not
+  currently wired into `ExtractionCoordinator`) and defines cross-source
+  windows from `profiles/persistence-policy.json`: tight `300,000 ms` (5 min),
+  ambiguous review `21,600,000 ms` (6 h), extended `86,400,000 ms` (24 h),
+  embedded-time tolerance `300,000 ms` (5 min) / max lag `172,800,000 ms`
+  (48 h), and UTR `604,800,000 ms` (7 d).
 - **Persistence routing** (`profiles/persistence-policy.json`, `stillcent.persistence-policy/2`):
-  - Complete, valid, resolved, clear `posted` -> `transactions`
+  - Complete, valid, uniquely resolved, clear `posted` -> `transactions`
     (atomic with operation settlement; result contract `stillcent.processing-result/3`)
   - Valid `none` -> `tombstoned_none` (raw alert body purged, no review case)
   - Prefilter / invalid / outgoing exclusion -> `tombstoned_excluded` (raw alert
     body purged)
   - `abstain`, validation failure, runtime error/truncation, interruption,
-    ambiguous account, or duplicate match -> `review`
+    unresolved/ambiguous account, or duplicate match -> `review`
     (`stillcent.review-case/2`, append-only
     `stillcent.user-feedback/3`, and hash-chained
     `stillcent.processing-trace/3`).
