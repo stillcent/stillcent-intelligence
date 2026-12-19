@@ -90,7 +90,7 @@ Security invariants enforced by `WorkbenchWebServer` (`workbench/web.py`):
   `verify_revision_chains()`.
 - **Target projection (`project_extractor_target`)**: `target_preview` projects
   committed non-uncertain, non-`invalid_outgoing` `CanonicalLabelV2` labels
-  directly to `stillcent.sms-extractor/1` JSON (legacy `canonical-label/1`
+  directly to `stillcent.alert-extractor/2` JSON (legacy `canonical-label/1`
   revisions remain readable in history and return
   `historical_selector_contract_retired`).
 - **Named source sets & native trace import**: `SourceSetCatalog` loads

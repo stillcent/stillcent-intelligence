@@ -1,7 +1,8 @@
-# Unified SMS Processing Architecture
+# Unified Alert Processing Architecture
 
-StillCent processes financial SMS on-device using a single unified contract
-release (`stillcent.sms-pipeline/1`) shared across Python, Android
+StillCent processes financial alerts (SMS, app notifications, and wallet events)
+on-device using a single unified contract release (`stillcent.alert-pipeline/2`)
+shared across Python, Android
 ([stillcent-android](https://github.com/stillcent/stillcent-android),
 `llama.cpp` + GGUF), and iOS
 ([stillcent-ios](https://github.com/stillcent/stillcent-ios),
@@ -10,8 +11,9 @@ Apple `FoundationModels` guided generation).
 The local small language model (SLM) performs semantic classification and
 source-grounded extraction. Deterministic host code enforces admission,
 prefiltering, strict JSON/Unicode-scalar validation, exact 64-bit integer money
-handling, account resolution, 5-minute duplicate detection, persistence gating,
-and body-free tombstones.
+handling across 33 currencies, account resolution (with 69 built-in app
+profiles), 4-signal cross-source reconciliation & duplicate detection,
+persistence gating, and body-free tombstones.
 
 ## End-to-end pipeline stages
 
@@ -19,13 +21,13 @@ and body-free tombstones.
 flowchart TD
     A["1. Same-source admission (same-source-admission/1)"] --> B["2. Fail-open prefilter (sms-prefilter/1)"]
     B -->|"exclude"| E1["tombstoned_excluded (body cleared)"]
-    B -->|"pass"| C["3. Advisory analyzer (sms-analysis/2)"]
-    C --> D["4. SLM extraction (sms-extractor/1 or apple-fm-flat/1)"]
+    B -->|"pass"| C["3. Advisory analyzer (alert-analysis/3)"]
+    C --> D["4. SLM extraction (alert-extractor/2 or apple-fm-flat/2)"]
     D --> F["5. Strict parse + Unicode-scalar grounding"]
     F -->|"valid none"| E2["tombstoned_none (body cleared)"]
     F -->|"abstain / invalid / error / cancelled"| R["Review (stillcent.review-case/2)"]
-    F -->|"valid posted"| G["6. Account resolution + 5-min duplicate check"]
-    G -->|"1 owned account & clear"| T["Transactions (atomic persistence + settlement)"]
+    F -->|"valid posted"| G["6. Account resolution + 4-signal reconciliation"]
+    G -->|"resolved & clear"| T["Transactions (atomic persistence + settlement)"]
     G -->|"unresolved / ambiguous / duplicate"| R
 ```
 
@@ -58,18 +60,19 @@ model invocation:
 
 Exclusions settle immediately as `tombstoned_excluded` with the raw SMS body
 purged (`body_retained=False`). Any uncertainty passes (`pass`, `eligible`).
-All 54 cross-platform conformance vectors live in
+All 75 cross-platform conformance vectors live in
 [tests/sms_processing/golden/prefilter-vectors.json](../tests/sms_processing/golden/prefilter-vectors.json).
 
 ### 3. Advisory structural analyzer (`src/stillcent_sms/analyzer.py`)
 
-`DeterministicSmsAnalyzer` (`stillcent.sms-analysis/2`, behavior
+`DeterministicSmsAnalyzer` (`stillcent.alert-analysis/3`, behavior
 `stillcent.structural-sms-analyzer/2`) uses configured profiles
-(`core-en`, `india`, `currency`) to detect candidate amounts, directions,
-accounts, counterparties, payment rails, and risk cues (`failure`, `negation`,
-`pending`, `due`, `request`, `expectation`, `authorization_hold`, etc.). Output
-is strictly advisory (`advisory_evidence` in
-`stillcent.sms-extractor-input/1`)—never an allowlist or validity gate.
+(`core-en`, `india`, `currency`) and `app-catalog.json`
+(`stillcent.app-catalog/1`, 69 built-in financial app profiles) to detect
+candidate amounts, directions, accounts, counterparties, payment rails, and
+risk cues (`failure`, `negation`, `pending`, `due`, `request`, `expectation`,
+`authorization_hold`, etc.). Output is strictly advisory (`advisory_evidence`
+in `stillcent.alert-extractor-input/2`)—never an allowlist or validity gate.
 
 ### 4. Local SLM extraction (`configs/sms_processing/`)
 
@@ -83,19 +86,20 @@ Runtime policy (`release-manifest.json` & `profiles/extractor-validation.json`):
   fences late output)
 
 Two wire transports share the exact same host semantic contract
-`stillcent.sms-extractor/1`:
+`stillcent.alert-extractor/2`:
 
 - **GGUF / Android (`direct_json`)**: Uses embedded GGUF chat template,
-  [prompts/sms-extractor.txt](../configs/sms_processing/prompts/sms-extractor.txt),
-  optional [grammars/sms-extractor.gbnf](../configs/sms_processing/grammars/sms-extractor.gbnf),
-  and strict JSON matching
+  [prompts/sms-extractor.txt](../configs/sms_processing/prompts/sms-extractor.txt)
+  (`stillcent.extractor-prompt/2`), optional
+  [grammars/sms-extractor.gbnf](../configs/sms_processing/grammars/sms-extractor.gbnf)
+  (`stillcent.extractor-grammar/2`), and strict JSON matching
   [schemas/sms-extractor.schema.json](../configs/sms_processing/schemas/sms-extractor.schema.json).
 - **Apple Foundation Models / iOS (`apple_fm_guided_flat`)**: Uses
   [prompts/apple-fm-sms-extractor.txt](../configs/sms_processing/prompts/apple-fm-sms-extractor.txt)
-  and the 18-field guided schema
-  [schemas/apple-fm-flat.schema.json](../configs/sms_processing/schemas/apple-fm-flat.schema.json),
-  projected without repair to `stillcent.sms-extractor/1` via
-  `project_apple_fm_flat_output(...)`.
+  (`stillcent.apple-fm-extractor-prompt/2`) and the 18-field guided schema
+  [schemas/apple-fm-flat.schema.json](../configs/sms_processing/schemas/apple-fm-flat.schema.json)
+  (`stillcent.apple-fm-flat/2`), projected without repair to
+  `stillcent.alert-extractor/2` via `project_apple_fm_flat_output(...)`.
 
 ### 5. Strict host parsing, grounding & exact money (`extractor.py`, `currency.py`)
 
@@ -131,28 +135,34 @@ annotation/workbench validation) enforces exact scalar coordinates:
 Failed validations salvage independently grounded fields into `ReviewCase` via
 `collect_grounded_extractor_fields` without ever promoting invalid output.
 
-### 6. Account resolution, duplicate window & routing (`account_resolution.py`, `processing.py`)
+### 6. Account resolution, 4-signal reconciliation & routing (`account_resolution.py`, `reconciliation.py`, `processing.py`)
 
-- **Account resolution** (`stillcent.account-resolution-profile/1`):
+- **Account resolution** (`stillcent.account-resolution-profile/2`):
   `resolve_account` checks the local owned account catalog (`bank_account`,
-  `card`, `vpa`). Exactly one owned match (`uniquely_resolved`) is required for
-  automatic persistence; unresolved or ambiguous matches route to Review. The
-  pipeline never creates accounts silently or falls back to a default account.
-- **5-minute duplicate window** (`DUPLICATE_WINDOW_MS = 300_000`):
+  `card`, `vpa`). Under `stillcent.persistence-policy/2`,
+  `requires_unique_existing_account` is `false`, `allows_automatic_account_creation`
+  is `true`, and `allows_source_app_account_fallback` is `true` (while
+  `allows_default_account_fallback` remains `false`). Ambiguous matches still
+  route to Review.
+- **4-signal reconciliation & duplicate windows** (`reconciliation.py`, `DUPLICATE_WINDOW_MS = 300_000`):
   `assess_duplicate` checks persisted `idempotency_key` / `source_event_key`
   (`already_persisted`), known transaction fingerprints, and
   `is_within_duplicate_window` matching `(account_id, direction, minor_units,
-  currency)` within `+/-300,000 ms`, excluding the current `source_id` and
-  `operation_id`. Opposite-direction reversals and different-account transfers
-  do not collide.
-- **Persistence routing** (`profiles/persistence-policy.json`):
-  - Complete, valid, uniquely resolved, clear `posted` -> `transactions`
-    (atomic with operation settlement)
-  - Valid `none` -> `tombstoned_none` (raw SMS body purged, no review case)
-  - Prefilter / invalid / outgoing exclusion -> `tombstoned_excluded` (raw SMS
+  currency)` within `+/-300,000 ms` (5 min), excluding the current `source_id`
+  and `operation_id`. Cross-source reconciliation uses configured windows from
+  `profiles/persistence-policy.json`: tight `300,000 ms` (5 min), ambiguous
+  review `21,600,000 ms` (6 h), extended `86,400,000 ms` (24 h), embedded-time
+  tolerance `300,000 ms` (5 min) / max lag `172,800,000 ms` (48 h), and UTR
+  `604,800,000 ms` (7 d). Opposite-direction reversals and different-account
+  transfers do not collide.
+- **Persistence routing** (`profiles/persistence-policy.json`, `stillcent.persistence-policy/2`):
+  - Complete, valid, resolved, clear `posted` -> `transactions`
+    (atomic with operation settlement; result contract `stillcent.processing-result/3`)
+  - Valid `none` -> `tombstoned_none` (raw alert body purged, no review case)
+  - Prefilter / invalid / outgoing exclusion -> `tombstoned_excluded` (raw alert
     body purged)
   - `abstain`, validation failure, runtime error/truncation, interruption,
-    unresolved/ambiguous account, or duplicate match -> `review`
+    ambiguous account, or duplicate match -> `review`
     (`stillcent.review-case/2`, append-only
     `stillcent.user-feedback/3`, and hash-chained
     `stillcent.processing-trace/3`).
@@ -188,7 +198,7 @@ consuming committed annotations from the local encrypted workbench:
    `uncertain == False` and `operational_class != invalid_outgoing` pass
    `project_extractor_target(label, source)` (validated by
    `validate_canonical_label_v2`), producing clean
-   `stillcent.sms-extractor/1` JSON training targets without consulting
+   `stillcent.alert-extractor/2` JSON training targets without consulting
    analyzer candidates.
 3. **Pool isolation**: Training and checkpoint selection consume
    `annotation_training` and `annotation_development` pools only, preserving

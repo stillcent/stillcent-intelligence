@@ -4,12 +4,13 @@
 
 [![CI](https://github.com/stillcent/stillcent-intelligence/actions/workflows/ci.yml/badge.svg)](https://github.com/stillcent/stillcent-intelligence/actions/workflows/ci.yml)
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![Pipeline Contract](https://img.shields.io/badge/contract-sms--pipeline%2F1-2E7D32)](configs/sms_processing/release-manifest.json)
+[![Pipeline Contract](https://img.shields.io/badge/contract-alert--pipeline%2F2-2E7D32)](configs/sms_processing/release-manifest.json)
 
 `stillcent-intelligence` is the canonical owner of StillCent's
-platform-neutral SMS processing contracts, deterministic Python reference
-pipeline, native asset synchronization, evaluation harness, and local encrypted
-annotation workbench. Native mobile implementations live in
+platform-neutral financial alert processing contracts (`stillcent.alert-pipeline/2`),
+deterministic Python reference pipeline, native asset synchronization,
+evaluation harness, and local encrypted annotation workbench. Native mobile
+implementations live in
 [stillcent-android](https://github.com/stillcent/stillcent-android)
 and [stillcent-ios](https://github.com/stillcent/stillcent-ios).
 
@@ -17,23 +18,25 @@ On-device small language models (GGUF via `llama.cpp` on Android and Apple
 Foundation Models on iOS) perform classification and direct grounded field
 extraction. Deterministic host code owns same-source admission, fail-open
 prefiltering, advisory structural analysis, strict JSON and Unicode-scalar span
-validation, exact 64-bit integer money normalization, account resolution,
-5-minute duplicate detection, persistence gating, and body-free tombstones.
+validation, exact 64-bit integer money normalization across 33 currencies,
+account resolution (backed by 69 built-in financial app profiles), 4-signal
+cross-source reconciliation & duplicate detection, persistence gating, and
+body-free tombstones.
 
 ## System overview
 
 ```mermaid
 flowchart LR
-    A["Immutable SMS + config"] --> B["Same-source admission"]
+    A["Immutable alert + config"] --> B["Same-source admission"]
     B --> C["sms-prefilter/1"]
     C -->|"exclude"| T1["tombstoned_excluded (body purged)"]
-    C -->|"pass"| D["Advisory analyzer (sms-analysis/2)"]
-    D --> E["Local SLM extractor (sms-extractor/1)"]
+    C -->|"pass"| D["Advisory analyzer (alert-analysis/3)"]
+    D --> E["Local SLM extractor (alert-extractor/2)"]
     E --> F["Strict JSON + Unicode-scalar grounding"]
     F -->|"valid none"| T2["tombstoned_none (body purged)"]
     F -->|"abstain / invalid / runtime error"| R["Review (review-case/2)"]
-    F -->|"valid posted"| G["Account resolution + 5-min duplicate window"]
-    G -->|"1 owned account & clear"| P["Transactions (atomic settlement)"]
+    F -->|"valid posted"| G["Account resolution + 4-signal reconciliation"]
+    G -->|"resolved & clear"| P["Transactions (atomic settlement)"]
     G -->|"unresolved / ambiguous / duplicate"| R
 ```
 
@@ -50,9 +53,9 @@ configs/sms_processing/
   release-manifest.json   SHA-256-bound release manifest for native apps
   prompts/                SLM extractor prompts (GGUF & Apple FM guided flat)
   grammars/               GBNF grammar for direct JSON decoding
-  profiles/               Currency, analyzer, validation, account, persistence & reason profiles
+  profiles/               App catalog (69 apps), 33 currencies, analyzer, validation, account, persistence & reason profiles
   schemas/                JSON Schemas for pipeline, extractor, trace, feedback, label, review
-  evaluations/            Model-quality evaluation cohort & lane manifest
+  evaluations/            Model-quality evaluation cohort, lane manifest & global-alerts-v1.json
 src/stillcent_sms/        Python reference pipeline, corpus builder, evaluators, workbench
 scripts/                  CLI entry points, native asset sync, repo safety & WSL setup
 tests/                    Contract, prefilter, analyzer, pipeline, eval, workbench & guard suites
@@ -124,7 +127,7 @@ ignored `PRIVATE_DATA/sms_processing/`.
 
 Future model-agnostic fine-tuning will build directly on the SQLCipher workbench
 corpus using committed `CanonicalLabelV2` labels projected to
-`stillcent.sms-extractor/1` targets via `project_extractor_target(...)`,
+`stillcent.alert-extractor/2` targets via `project_extractor_target(...)`,
 preserving strict template-component-disjoint pool isolation.
 
 ## Privacy and evaluation rules
@@ -139,7 +142,7 @@ preserving strict template-component-disjoint pool isolation.
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) — unified `sms-pipeline/1` stages, contracts, asset sync, status vocabulary, and planned fine-tuning
+- [Architecture](docs/ARCHITECTURE.md) — unified `alert-pipeline/2` stages, contracts, reconciliation, asset sync, status vocabulary, and planned fine-tuning
 - [Evaluation guide](docs/EVALUATION.md) — GGUF, Apple FM, and stateful evaluation lanes, cohorts, metrics, and legacy benchmark runner
 - [Workbench guide](docs/WORKBENCH.md) — canonical corpus builder, SQLCipher storage, loopback review UI, and encrypted exports
 - [WSL and local setup](docs/WSL_AND_LOCAL_SETUP.md) — WSL Ubuntu `.venv`, native WSL2 `ext4` CUDA setup, CI parity, macOS Apple FM, and local archive utilities

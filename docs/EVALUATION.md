@@ -101,7 +101,7 @@ Useful optional flags shared across evaluation commands:
 Three exploratory benchmark scripts evaluate candidate GGUF models against the
 grandfathered 203-row `DATA/sms_extraction.yaml` `lm_eval` task (`DATA/utils.py`
 and `DATA/llamacpp_model.py`). Keep results from this exploratory slate distinct
-from the unified `stillcent.sms-extractor/1` evaluation lane above, and
+from the unified `stillcent.alert-extractor/2` evaluation lane above, and
 never cite them as unified-pipeline or production evidence.
 
 | Command | Purpose |
