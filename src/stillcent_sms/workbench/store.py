@@ -5,9 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
-import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -439,16 +437,6 @@ class WorkbenchStore:
             ).fetchall()
         return {"total": total, "rows": [dict(row) for row in rows]}
 
-    def current_revision(self, source_id: str, reviewer_id: str) -> int:
-        with self.connect() as connection:
-            return int(
-                connection.execute(
-                    "SELECT COALESCE(MAX(revision), 0) FROM annotation_revisions "
-                    "WHERE source_id = ? AND reviewer_id = ?",
-                    (source_id, reviewer_id),
-                ).fetchone()[0]
-            )
-
     def append_annotation_revision(
         self,
         *,
@@ -847,37 +835,6 @@ class WorkbenchStore:
     def integrity_check(self) -> bool:
         with self.connect() as connection:
             return connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-
-    @staticmethod
-    def restore_backup(
-        backup: Path,
-        destination: Path,
-        expected_sha256: str,
-        expected_corpus_run_id: str,
-    ) -> None:
-        if not backup.is_file():
-            raise PrivateArtifactError("workbench backup does not exist")
-        if file_sha256(backup) != expected_sha256:
-            raise PrivateArtifactError("workbench backup hash does not match its manifest")
-        ensure_private_directory(destination.parent)
-        descriptor, temporary_name = tempfile.mkstemp(prefix=".restore-", dir=destination.parent)
-        os.close(descriptor)
-        temporary = Path(temporary_name)
-        try:
-            shutil.copyfile(backup, temporary)
-            os.chmod(temporary, 0o600)
-            _verify_database_snapshot(
-                temporary,
-                expected_corpus_run_id=expected_corpus_run_id,
-            )
-            os.replace(temporary, destination)
-            Path(f"{destination}-wal").unlink(missing_ok=True)
-            Path(f"{destination}-shm").unlink(missing_ok=True)
-            fsync_directory(destination.parent)
-        finally:
-            temporary.unlink(missing_ok=True)
-            Path(f"{temporary}-wal").unlink(missing_ok=True)
-            Path(f"{temporary}-shm").unlink(missing_ok=True)
 
     def selected_labels(self, selected_revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Resolve an explicit, hash-bound selection without silently widening it."""

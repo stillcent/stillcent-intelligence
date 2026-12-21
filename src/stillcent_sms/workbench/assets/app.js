@@ -815,44 +815,21 @@ function populateFocused(record) {
 
   const latest = record.latest_annotation;
   const payload = latest && latest.payload ? latest.payload : {};
-  const contract = payload.contract || (latest && latest.canonical_label && latest.canonical_label.contract);
-  const legacy = Boolean(latest) && contract !== "stillcent.canonical-label/2";
 
-  el("legacyNotice").hidden = !legacy;
-  el("focusedEditor").hidden = legacy;
+  el("focusedEditor").hidden = false;
 
-  const historyPanel = el("legacyHistoryPanel");
-  const historyContent = el("legacyHistoryContent");
-  historyContent.textContent = "";
-  const oldRevisions = record.blind_locked ? [] : (record.annotation_history || []).filter((item) => {
-    const value = item.canonical_label || item.payload || {};
-    return value.contract !== "stillcent.canonical-label/2";
-  });
-  historyPanel.hidden = oldRevisions.length === 0;
-  oldRevisions.forEach((item) => {
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Revision " + item.revision + " · " + item.status + " · canonical-label/1";
-    const content = document.createElement("pre");
-    content.textContent = JSON.stringify(item.canonical_label || item.payload, null, 2);
-    details.append(summary, content);
-    historyContent.append(details);
+  const event = payload.event && typeof payload.event === "object" ? payload.event : {};
+  focusFields.forEach((field) => {
+    if (event[field]) state.focusedSpans[field] = event[field];
   });
 
-  const event = !legacy && payload.event && typeof payload.event === "object" ? payload.event : {};
-  if (!legacy) {
-    focusFields.forEach((field) => {
-      if (event[field]) state.focusedSpans[field] = event[field];
-    });
-  }
-
-  el("focusDecision").value = legacy ? "" : payload.decision || "";
-  el("focusClass").value = legacy ? "" : payload.operational_class || "";
-  el("focusState").value = legacy ? "" : payload.event_state || "";
-  el("focusFamily").value = legacy ? "" : payload.financial_family || "";
-  el("focusRail").value = legacy ? "" : payload.payment_rail || "";
-  el("focusUncertain").checked = !legacy && Boolean(payload.uncertain);
-  el("focusNotes").value = legacy ? "" : payload.notes || "";
+  el("focusDecision").value = payload.decision || "";
+  el("focusClass").value = payload.operational_class || "";
+  el("focusState").value = payload.event_state || "";
+  el("focusFamily").value = payload.financial_family || "";
+  el("focusRail").value = payload.payment_rail || "";
+  el("focusUncertain").checked = Boolean(payload.uncertain);
+  el("focusNotes").value = payload.notes || "";
   el("focusAmount").value = event.amount_value || "";
   el("focusCurrency").value = event.currency || "";
   el("focusDirection").value = event.direction || "";
@@ -863,8 +840,8 @@ function populateFocused(record) {
   syncDecisionButtons();
   syncDirectionButtons();
   el("focusEvent").hidden = el("focusDecision").value !== "posted";
-  el("focusSaveState").textContent = legacy ? "Historical v1 revision remains read-only." : (latest ? `Loaded ${latest.status}` : "");
-  el("focusCorrection").disabled = legacy || !latest || !["submitted", "adjudicated"].includes(latest.status);
+  el("focusSaveState").textContent = latest ? `Loaded ${latest.status}` : "";
+  el("focusCorrection").disabled = !latest || !["submitted", "adjudicated"].includes(latest.status);
   el("focusPreviewOutput").textContent = "";
   renderFocusedSpanSummary();
 }
@@ -942,12 +919,6 @@ function currentTextSelectionSpan() {
   const end = start + Array.from(range.toString()).length;
   if (end <= start) return null;
   return {start_scalar: start, end_scalar: end};
-}
-
-function selectedSpan() {
-  const span = currentTextSelectionSpan();
-  if (!span) throw new Error("Select exact message text first.");
-  return span;
 }
 
 /* Smart auto-fill when user manually highlights text in #messageText */
@@ -1756,12 +1727,6 @@ el("exportButton").addEventListener("click", () => run(async () => {
 el("selectExportButton").addEventListener("click", () => run(() => {
   toggleExportRevision(state.selectedRecord.latest_annotation, state.selectedId);
 }));
-
-el("startV2Button").addEventListener("click", () => {
-  el("legacyNotice").hidden = true;
-  el("focusedEditor").hidden = false;
-  el("focusSaveState").textContent = "New v2 revision ready";
-});
 
 document.querySelectorAll("[data-decision]").forEach((btn) => {
   btn.addEventListener("click", () => setDecisionValue(btn.dataset.decision));

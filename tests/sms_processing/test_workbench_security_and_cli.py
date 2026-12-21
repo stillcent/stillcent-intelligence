@@ -23,7 +23,6 @@ from stillcent_sms.workbench.native_import import AesGcmBundleDecryptor, NativeT
 from stillcent_sms.workbench.secure_store import (
     KeyringKeyProvider,
     SecureWorkbenchStore,
-    migrate_plaintext_store,
 )
 from stillcent_sms.workbench.service import WorkbenchService
 from stillcent_sms.workbench.store import WorkbenchStore
@@ -389,14 +388,6 @@ def test_keyring_provider_sqlcipher_and_migration_guards(
             key_provider=type("Key", (), {"get_or_create_key": lambda *_: b"x" * 32})(),
         )
 
-    # Migration refuses missing source or existing destination.
-    with pytest.raises(PrivateArtifactError, match="not eligible"):
-        migrate_plaintext_store(
-            tmp_path / "missing.sqlite3",
-            tmp_path / "dest.sqlite3",
-            key_provider=type("Key", (), {"get_or_create_key": lambda *_: b"x" * 32})(),
-        )
-
 
 def test_sqlcipher_store_imports_synthetic_manifest_when_driver_is_available(
     tmp_path: Path,
@@ -522,17 +513,3 @@ def test_cli_native_import_legacy_refusal_export_boundary_and_sync_command(
     )
     assert code == 2
     assert "PRIVATE_DATA" in json.loads(capsys.readouterr().out)["reason"]
-
-
-def test_cli_refuses_legacy_plaintext_workbench(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    repo_root = tmp_path / "repository"
-    legacy = repo_root / "PRIVATE_DATA" / "sms_processing" / "workbench" / "workbench.sqlite3"
-    WorkbenchStore(legacy)
-    private_root = repo_root / "PRIVATE_DATA" / "sms_processing"
-    monkeypatch.setattr(cli, "_private_root", lambda _root: private_root)
-    monkeypatch.setattr(cli, "require_private_output", lambda _root, path: path.resolve())
-
-    with pytest.raises(PrivateArtifactError, match="migrate-secure-workbench"):
-        cli._current_workbench(repo_root)

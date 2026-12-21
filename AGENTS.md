@@ -28,7 +28,7 @@ schemas, tests, scripts, workflows, or documentation.
   `/home/tojinotzenin/pF_slm_selection/.venv/bin/python` against
   `/mnt/d/Personal_Projects/stillcent/stillcent-intelligence`.
 - CUDA/PyTorch/GGUF runtime shell scripts (`scripts/setup_wsl.sh`,
-  `scripts/activate_wsl.sh`, `scripts/evaluate.sh`, `scripts/fetch_models.sh`)
+  `scripts/activate_wsl.sh`, `scripts/fetch_models.sh`)
   require a native WSL2 `ext4` checkout and intentionally fail closed under
   `/mnt/*`, containers, WSL1, or non-Linux hosts.
 - Live Apple Foundation Models inference (`evaluate-apple-fm`) runs only on

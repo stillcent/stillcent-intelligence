@@ -46,11 +46,6 @@ CLI workbench commands enforce `SecureWorkbenchStore`
   `PRIVATE_DATA/sms_processing/workbench/workbench-v2.sqlite3`.
 - Requires a SQLCipher Python driver (`sqlcipher3` or `pysqlcipher3.dbapi2`) and
   a 32-byte OS credential-vault key via `KeyringKeyProvider` (`keyring`).
-- If a legacy plaintext `workbench.sqlite3` exists, commands fail closed until
-  explicit migration completes:
-  ```bash
-  python scripts/run_sms_processing.py migrate-secure-workbench
-  ```
 - Initialize or refresh the encrypted workbench from `CURRENT.json`:
   ```bash
   python scripts/run_sms_processing.py init-workbench
@@ -90,9 +85,7 @@ Security invariants enforced by `WorkbenchWebServer` (`workbench/web.py`):
   `verify_revision_chains()`.
 - **Target projection (`project_extractor_target`)**: `target_preview` projects
   committed non-uncertain, non-`invalid_outgoing` `CanonicalLabelV2` labels
-  directly to `stillcent.sms-extractor/1` JSON (legacy `canonical-label/1`
-  revisions remain readable in history and return
-  `historical_selector_contract_retired`).
+  directly to `stillcent.alert-extractor/2` JSON.
 - **Named source sets & native trace import**: `SourceSetCatalog` loads
   hash-verified non-protected review slices from
   `PRIVATE_DATA/sms_processing/evaluations/*/manifest.json`;

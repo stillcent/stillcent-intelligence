@@ -69,7 +69,6 @@ def test_protected_tree_names_are_exact_and_top_level_only() -> None:
 def test_safe_tracked_paths_and_grandfathered_exception_are_allowed() -> None:
     paths = [
         "DATA/extraction_ds.jsonl",
-        "DATA/sms_extraction.yaml",
         "export_sms.py",
         "models/runtime.py",
     ]

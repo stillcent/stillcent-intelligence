@@ -61,7 +61,7 @@ configs/sms_processing/
 src/stillcent_sms/        Python reference pipeline, corpus builder, evaluators, workbench
 scripts/                  CLI entry points, native asset sync, repo safety & WSL setup
 tests/                    Contract, prefilter, analyzer, pipeline, eval, workbench & guard suites
-DATA/                     Grandfathered 203-row regression fixture & legacy GGUF benchmark task
+DATA/                     Grandfathered 203-row regression fixture
 docs/                     Architecture, evaluation, workbench & WSL setup guides
 ```
 
@@ -116,7 +116,6 @@ ignored `PRIVATE_DATA/sms_processing/`.
 | `prefilter [--text "<sms>"]` | Run `alert-prefilter/2` on a string or stdin | [Architecture](docs/ARCHITECTURE.md) |
 | `sync-native-assets [--manifest-only] [--check]` | Manifest build/verify wrapper | [Architecture](docs/ARCHITECTURE.md) |
 | `build-corpus [--config <path>]` | Build or reuse the canonical corpus run | [Workbench](docs/WORKBENCH.md) |
-| `migrate-secure-workbench` | Migrate plaintext `workbench.sqlite3` to SQLCipher `workbench-v2.sqlite3` | [Workbench](docs/WORKBENCH.md) |
 | `init-workbench` | Import `CURRENT.json` manifest into encrypted `workbench-v2.sqlite3` | [Workbench](docs/WORKBENCH.md) |
 | `serve-workbench [--port 8765]` | Serve the token-authenticated loopback UI (`127.0.0.1` only) | [Workbench](docs/WORKBENCH.md) |
 | `backup-workbench` | Create and verify an encrypted SQLCipher backup + manifest | [Workbench](docs/WORKBENCH.md) |
@@ -145,7 +144,7 @@ preserving strict template-component-disjoint pool isolation.
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) — unified `alert-pipeline/2` stages, contracts, reconciliation, asset sync, status vocabulary, and planned fine-tuning
-- [Evaluation guide](docs/EVALUATION.md) — GGUF, Apple FM, and stateful evaluation lanes, cohorts, metrics, and legacy benchmark runner
+- [Evaluation guide](docs/EVALUATION.md) — GGUF, Apple FM, and stateful evaluation lanes, cohorts, and metrics
 - [Workbench guide](docs/WORKBENCH.md) — canonical corpus builder, SQLCipher storage, loopback review UI, and encrypted exports
 - [WSL and local setup](docs/WSL_AND_LOCAL_SETUP.md) — WSL Ubuntu `.venv`, native WSL2 `ext4` CUDA setup, CI parity, macOS Apple FM, and local archive utilities
 - [Repository & agent instructions](AGENTS.md) — canonical rules for humans and coding agents

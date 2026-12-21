@@ -18,9 +18,6 @@ from ..extractor import (
     normalize_counterparty,
 )
 from ..labels import (
-    CanonicalDecision,
-    CanonicalEvent,
-    CanonicalLabel,
     CanonicalLabelV2,
     ExtractorCanonicalEvent,
     EventState,
@@ -28,12 +25,9 @@ from ..labels import (
     LabelValidationError,
     OperationalClass,
     PAYMENT_RAILS,
-    PresenceState,
     ReviewStatus,
-    canonical_label_to_dict,
     canonical_label_v2_to_dict,
     project_extractor_target,
-    validate_canonical_label,
     validate_canonical_label_v2,
 )
 from ..prefilter import POLICY_ID as PREFILTER_POLICY_ID, PrefilterResult, prefilter
@@ -498,9 +492,6 @@ class WorkbenchService:
         if not isinstance(payload, dict):
             raise WorkbenchValidationError("draft payload must be an object")
         _validate_payload_contract(payload)
-        _prevent_contract_downgrade(
-            self.store.latest_annotation(source_id, reviewer_id), payload
-        )
         return self.store.append_annotation_revision(
             source_id=source_id,
             reviewer_id=reviewer_id,
@@ -544,10 +535,7 @@ class WorkbenchService:
         record = self._require_record_and_reviewer(source_id, reviewer_id)
         if not isinstance(payload, dict):
             raise WorkbenchValidationError("annotation payload must be an object")
-        contract = _validate_payload_contract(payload)
-        _prevent_contract_downgrade(
-            self.store.latest_annotation(source_id, reviewer_id), payload
-        )
+        _validate_payload_contract(payload)
         revision = expected_revision + 1
         status = ReviewStatus.ADJUDICATED if adjudicated else ReviewStatus.SUBMITTED
         stored_payload = payload
@@ -563,8 +551,7 @@ class WorkbenchService:
                     item["revision_hash"] for item in disagreement["annotations"]
                 ],
             }
-        builder = _build_label_v2 if contract == V2_CONTRACT else _build_label
-        label = builder(
+        label = _build_label_v2(
             source_id=source_id,
             reviewer_id=reviewer_id,
             revision=revision,
@@ -572,11 +559,7 @@ class WorkbenchService:
             payload=payload,
             source=record["source"]["body"],
         )
-        canonical = (
-            canonical_label_v2_to_dict(label)
-            if isinstance(label, CanonicalLabelV2)
-            else canonical_label_to_dict(label)
-        )
+        canonical = canonical_label_v2_to_dict(label)
         return self.store.append_annotation_revision(
             source_id=source_id,
             reviewer_id=reviewer_id,
@@ -642,7 +625,7 @@ class WorkbenchService:
             return {
                 "convertible": True,
                 "target": target,
-                "target_contract": "stillcent.sms-extractor/1",
+                "target_contract": "stillcent.alert-extractor/2",
             }
         return {
             "convertible": False,
@@ -1006,18 +989,10 @@ def _gold_minor_units(amount_value: str, currency: str) -> int | None:
 
 
 def _validate_payload_contract(payload: dict[str, Any]) -> str:
-    contract = payload.get("contract", "stillcent.canonical-label/1")
-    if contract not in {"stillcent.canonical-label/1", V2_CONTRACT}:
+    contract = payload.get("contract")
+    if contract != V2_CONTRACT:
         raise WorkbenchValidationError("annotation contract is unsupported")
     return contract
-
-
-def _prevent_contract_downgrade(latest: dict[str, Any] | None, payload: dict[str, Any]) -> None:
-    if latest is None:
-        return
-    previous = latest.get("canonical_label") or latest.get("payload") or {}
-    if previous.get("contract") == V2_CONTRACT and _validate_payload_contract(payload) != V2_CONTRACT:
-        raise WorkbenchValidationError("v2 annotation cannot be edited as legacy v1")
 
 
 def _source_span(value: Any, source: str) -> SourceSpan:
@@ -1134,125 +1109,6 @@ def _label_v2_from_dict(value: dict[str, Any], source: str) -> CanonicalLabelV2:
     )
     validate_canonical_label_v2(label, source)
     return label
-
-
-def _build_label(
-    *,
-    source_id: str,
-    reviewer_id: str,
-    revision: int,
-    status: ReviewStatus,
-    payload: dict[str, Any],
-    source: str,
-) -> CanonicalLabel:
-    try:
-        decision = CanonicalDecision(payload["decision"])
-        operational = OperationalClass(payload["operational_class"])
-        event_state = EventState(payload["event_state"])
-        events = tuple(_build_event(item, source) for item in payload.get("events", []))
-        uncertain = payload["uncertain"]
-        notes = payload.get("notes", "")
-    except WorkbenchValidationError:
-        raise
-    except (KeyError, TypeError, ValueError) as exc:
-        raise WorkbenchValidationError("annotation payload has invalid or missing fields") from exc
-    if not isinstance(uncertain, bool) or not isinstance(notes, str):
-        raise WorkbenchValidationError("annotation uncertainty or notes are invalid")
-    family = payload.get("financial_family")
-    rail = payload.get("payment_rail")
-    created = _now_ms()
-    label_basis = {
-        "source_id": source_id,
-        "reviewer_id": reviewer_id,
-        "revision": revision,
-        "payload": payload,
-    }
-    label = CanonicalLabel(
-        contract="stillcent.canonical-label/1",
-        label_id="lbl_" + object_sha256(label_basis)[:24],
-        source_id=source_id,
-        revision=revision,
-        status=status,
-        decision=decision,
-        operational_class=operational,
-        event_state=event_state,
-        financial_family=family,
-        payment_rail=rail,
-        events=events,
-        uncertain=uncertain,
-        notes=notes,
-        reviewer_id=reviewer_id,
-        created_at_epoch_ms=created,
-        supersedes_revision=revision - 1 if revision > 1 else None,
-    )
-    try:
-        validate_canonical_label(label, source)
-    except LabelValidationError as exc:
-        raise WorkbenchValidationError(exc.reason_code) from exc
-    return label
-
-
-def _build_event(value: dict[str, Any], source: str) -> CanonicalEvent:
-    if not isinstance(value, dict):
-        raise WorkbenchValidationError("event must be an object")
-    required = {
-        "amount_span",
-        "currency",
-        "currency_provenance",
-        "direction",
-        "direction_span",
-        "account_state",
-        "counterparty_state",
-    }
-    missing = sorted(required - set(value))
-    if missing:
-        raise WorkbenchValidationError(f"event is missing required field: {missing[0]}")
-    try:
-        account_state = PresenceState(value["account_state"])
-        counterparty_state = PresenceState(value["counterparty_state"])
-        return CanonicalEvent(
-            amount_span=_span(value["amount_span"], source),
-            currency=str(value["currency"]),
-            currency_provenance=CurrencyProvenance(value["currency_provenance"]),
-            direction=Direction(value["direction"]),
-            direction_span=_span(value["direction_span"], source),
-            account_state=account_state,
-            account_span=(
-                _span(value["account_span"], source) if value.get("account_span") is not None else None
-            ),
-            counterparty_state=counterparty_state,
-            counterparty_span=(
-                _span(value["counterparty_span"], source)
-                if value.get("counterparty_span") is not None
-                else None
-            ),
-            financial_family=value.get("financial_family"),
-            payment_rail=value.get("payment_rail"),
-        )
-    except WorkbenchValidationError:
-        raise
-    except (KeyError, TypeError, ValueError) as exc:
-        raise WorkbenchValidationError(
-            "event currency source, direction, or presence state is invalid"
-        ) from exc
-
-
-def _span(value: dict[str, Any], source: str) -> EvidenceSpan:
-    if not isinstance(value, dict):
-        raise WorkbenchValidationError("evidence span must be an object")
-    try:
-        start = value["start_char"]
-        end = value["end_char"]
-        if (
-            isinstance(start, bool)
-            or isinstance(end, bool)
-            or not isinstance(start, int)
-            or not isinstance(end, int)
-        ):
-            raise TypeError
-        return EvidenceSpan.from_source(source, start, end)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise WorkbenchValidationError("evidence span is outside the source message") from exc
 
 
 def _validate_weak_correction(facets: dict[str, Any]) -> None:

@@ -21,7 +21,6 @@ from .workbench.native_import import AesGcmBundleDecryptor, NativeTraceImporter
 from .workbench.secure_store import (
     KeyringKeyProvider,
     SecureWorkbenchStore,
-    migrate_plaintext_store,
 )
 from .workbench.service import WorkbenchService
 from .workbench.store import WorkbenchStore
@@ -60,10 +59,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--consent-local-encrypted-export",
         action="store_true",
         help="confirm this explicit local encrypted export",
-    )
-    subparsers.add_parser(
-        "migrate-secure-workbench",
-        help="create and verify an encrypted replacement for the legacy workbench",
     )
 
     native_import = subparsers.add_parser(
@@ -203,39 +198,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 130
             print(json.dumps(summary, sort_keys=True))
             return 0
-        if args.command == "migrate-secure-workbench":
-            private_root = _private_root(args.repo_root)
-            workbench_root = private_root / "workbench"
-            source = require_private_output(
-                args.repo_root.resolve(), workbench_root / "workbench.sqlite3"
-            )
-            destination = require_private_output(
-                args.repo_root.resolve(), workbench_root / "workbench-v2.sqlite3"
-            )
-            provider = KeyringKeyProvider()
-            result = migrate_plaintext_store(
-                source,
-                destination,
-                key_provider=provider,
-            )
-            secure_store = SecureWorkbenchStore(
-                destination,
-                key_provider=provider,
-            )
-            recovery = secure_store.create_backup(workbench_root / "encrypted-recovery")
-            print(
-                json.dumps(
-                    {
-                        "status": "ready",
-                        "encrypted": True,
-                        "source_count": result["source_count"],
-                        "destination_count": result["destination_count"],
-                        "recovery_verified": recovery["encrypted"],
-                    },
-                    sort_keys=True,
-                )
-            )
-            return 0
         store, private_root = _current_workbench(args.repo_root)
         _require_secure_store(store)
         if args.command == "init-workbench":
@@ -314,21 +276,6 @@ def _current_workbench(repo_root: Path) -> tuple[WorkbenchStore, Path]:
     secure_database = require_private_output(
         repo_root, private_root / "workbench" / "workbench-v2.sqlite3"
     )
-    if secure_database.exists():
-        return (
-            SecureWorkbenchStore(
-                secure_database,
-                key_provider=KeyringKeyProvider(),
-            ),
-            private_root,
-        )
-    legacy_database = require_private_output(
-        repo_root, private_root / "workbench" / "workbench.sqlite3"
-    )
-    if legacy_database.exists():
-        raise PrivateArtifactError(
-            "legacy workbench requires explicit migrate-secure-workbench before use"
-        )
     return (
         SecureWorkbenchStore(
             secure_database,

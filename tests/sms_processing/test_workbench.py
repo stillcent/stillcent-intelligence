@@ -13,7 +13,6 @@ from stillcent_sms.corpus.grouping import build_grouping
 from stillcent_sms.currency import CurrencyContext
 from stillcent_sms.extractor import SourceSpan
 from stillcent_sms.provenance import PrivateArtifactError, file_sha256
-from stillcent_sms.types import CandidateKind
 from stillcent_sms.workbench.service import WorkbenchService, WorkbenchValidationError
 from stillcent_sms.workbench.store import WorkbenchConflict, WorkbenchStore
 
@@ -65,51 +64,6 @@ def _store(tmp_path: Path, *, pool: str = "protected_test") -> tuple[WorkbenchSt
     return store, record
 
 
-def _posted_payload(record: dict) -> dict:
-    candidates = record["analysis"]["candidates"]
-
-    def present(kind: str) -> dict:
-        return next(
-            item for item in candidates if item["kind"] == kind and not item["explicit_absence"]
-        )
-
-    amount = present(CandidateKind.AMOUNT.value)
-    direction = present(CandidateKind.DIRECTION.value)
-    account = present(CandidateKind.ACCOUNT.value)
-    counterparty = present(CandidateKind.COUNTERPARTY.value)
-
-    def span(item: dict) -> dict:
-        return {
-            "start_char": item["evidence"]["start_char"],
-            "end_char": item["evidence"]["end_char"],
-        }
-
-    return {
-        "decision": "posted",
-        "operational_class": "posted_candidate",
-        "event_state": "posted",
-        "financial_family": "bank_transfer",
-        "payment_rail": "bank_internal",
-        "events": [
-            {
-                "amount_span": span(amount),
-                "currency": "INR",
-                "currency_provenance": "explicit_code",
-                "direction": "credit",
-                "direction_span": span(direction),
-                "account_state": "present",
-                "account_span": span(account),
-                "counterparty_state": "present",
-                "counterparty_span": span(counterparty),
-                "financial_family": "bank_transfer",
-                "payment_rail": "bank_internal",
-            }
-        ],
-        "uncertain": False,
-        "notes": "",
-    }
-
-
 def test_protected_review_is_blind_until_submission_and_explicit_reveal(tmp_path: Path) -> None:
     store, record = _store(tmp_path)
     service = WorkbenchService(store)
@@ -130,14 +84,14 @@ def test_protected_review_is_blind_until_submission_and_explicit_reveal(tmp_path
         source_id=source_id,
         reviewer_id="reviewer-one",
         expected_revision=0,
-        payload={"decision": "posted"},
+        payload={"contract": "stillcent.canonical-label/2", "decision": "posted"},
     )
     assert draft["revision"] == 1
     submitted = service.submit(
         source_id=source_id,
         reviewer_id="reviewer-one",
         expected_revision=1,
-        payload=_posted_payload(record),
+        payload=_posted_v2_payload(record),
     )
     assert submitted["revision"] == 2
     assert service.view_row(source_id, "reviewer-one")["blind_locked"] is True
@@ -160,10 +114,9 @@ def test_protected_review_is_blind_until_submission_and_explicit_reveal(tmp_path
     revealed = service.reveal(source_id, "reviewer-one")
     assert revealed["blind_locked"] is False
     assert revealed["analysis"]["analysis_id"] == record["analysis"]["analysis_id"]
-    assert service.target_preview(source_id, "reviewer-one") == {
-        "convertible": False,
-        "reason_code": "historical_selector_contract_retired",
-    }
+    preview = service.target_preview(source_id, "reviewer-one")
+    assert preview["convertible"] is True
+    assert preview["target_contract"] == "stillcent.alert-extractor/2"
 
 
 def test_revision_conflicts_and_invalid_submissions_never_downgrade_to_negative(
@@ -176,55 +129,39 @@ def test_revision_conflicts_and_invalid_submissions_never_downgrade_to_negative(
         source_id=source_id,
         reviewer_id="reviewer-one",
         expected_revision=0,
-        payload={},
+        payload={"contract": "stillcent.canonical-label/2"},
     )
     with pytest.raises(WorkbenchConflict, match="revision changed"):
         service.save_draft(
             source_id=source_id,
             reviewer_id="reviewer-one",
             expected_revision=0,
-            payload={},
+            payload={"contract": "stillcent.canonical-label/2"},
         )
-    with pytest.raises(WorkbenchValidationError, match="label_event_count_inconsistent"):
+    with pytest.raises(WorkbenchValidationError, match="posted annotation requires one event"):
         service.submit(
             source_id=source_id,
             reviewer_id="reviewer-one",
             expected_revision=1,
             payload={
+                "contract": "stillcent.canonical-label/2",
                 "decision": "posted",
                 "operational_class": "posted_candidate",
                 "event_state": "posted",
                 "financial_family": None,
                 "payment_rail": None,
-                "events": [],
+                "event": None,
                 "uncertain": False,
                 "notes": "",
             },
         )
-    assert store.current_revision(source_id, "reviewer-one") == 1
+    assert store.latest_annotation(source_id, "reviewer-one")["revision"] == 1
     assert store.progress(reviewer_id="reviewer-one")["validation_failures"] == 1
     assert store.progress(reviewer_id="reviewer-one")["my_remaining"] == 1
     assert store.latest_annotation(source_id, "reviewer-one")["status"] == "draft"
     row = service.view_row(source_id, "reviewer-one")
     assert [item["revision"] for item in row["annotation_history"]] == [1]
     assert row["annotation_history"][0]["status"] == "draft"
-
-
-def test_target_preview_retires_historical_selector_contract(tmp_path: Path) -> None:
-    store, record = _store(tmp_path, pool="annotation_training")
-    service = WorkbenchService(store)
-    service.submit(
-        source_id=record["source_id"],
-        reviewer_id="reviewer-one",
-        expected_revision=0,
-        payload=_posted_payload(record),
-    )
-
-    preview = service.target_preview(record["source_id"], "reviewer-one")
-    assert preview == {
-        "convertible": False,
-        "reason_code": "historical_selector_contract_retired",
-    }
 
 
 def test_weak_corrections_are_separate_from_raw_source_and_human_truth(tmp_path: Path) -> None:
@@ -259,13 +196,13 @@ def test_global_review_progress_never_downgrades_when_another_reviewer_drafts(
         source_id=source_id,
         reviewer_id="reviewer-one",
         expected_revision=0,
-        payload=_posted_payload(record),
+        payload=_posted_v2_payload(record),
     )
     service.save_draft(
         source_id=source_id,
         reviewer_id="reviewer-two",
         expected_revision=0,
-        payload={"decision": "ambiguous"},
+        payload={"contract": "stillcent.canonical-label/2", "decision": "abstain"},
     )
 
     assert store.get_record(source_id)["review_state"] == "submitted"
@@ -303,36 +240,15 @@ def test_backup_recovery_integrity_and_reproducible_hash_bound_export(tmp_path: 
         source_id=record["source_id"],
         reviewer_id="reviewer-one",
         expected_revision=0,
-        payload=_posted_payload(record),
+        payload=_posted_v2_payload(record),
     )
     assert store.integrity_check() is True
 
     backup = store.create_backup(tmp_path / "backups")
     assert backup["corpus_run_id"] == "synthetic-run"
-    backup_path = tmp_path / "backups" / backup["backup"]
     assert not list((tmp_path / "backups").glob(".*.tmp*"))
     assert not list((tmp_path / "backups").glob("*-wal"))
     assert not list((tmp_path / "backups").glob("*-shm"))
-    restored_path = tmp_path / "restored" / "workbench.sqlite3"
-    WorkbenchStore.restore_backup(
-        backup_path,
-        restored_path,
-        backup["sha256"],
-        backup["corpus_run_id"],
-    )
-    assert not Path(f"{restored_path}-wal").exists()
-    assert not Path(f"{restored_path}-shm").exists()
-    restored = WorkbenchStore(restored_path)
-    assert restored.integrity_check() is True
-    assert restored.get_record(record["source_id"])["source_id"] == record["source_id"]
-
-    with pytest.raises(PrivateArtifactError, match="different corpus run"):
-        WorkbenchStore.restore_backup(
-            backup_path,
-            tmp_path / "wrong-run" / "workbench.sqlite3",
-            backup["sha256"],
-            "different-synthetic-run",
-        )
 
     revision = store.latest_annotation(record["source_id"], "reviewer-one")
     selection = [{
@@ -364,7 +280,7 @@ def test_export_and_backup_fail_closed_if_revision_history_is_tampered(
         source_id=record["source_id"],
         reviewer_id="reviewer-one",
         expected_revision=0,
-        payload=_posted_payload(record),
+        payload=_posted_v2_payload(record),
     )
     with store.connect() as connection:
         connection.execute(
@@ -395,19 +311,20 @@ def test_adjudication_requires_disagreement_and_binds_resolved_revision_hashes(
         source_id=source_id,
         reviewer_id="reviewer-one",
         expected_revision=0,
-        payload=_posted_payload(record),
+        payload=_posted_v2_payload(record),
     )
     service.submit(
         source_id=source_id,
         reviewer_id="reviewer-two",
         expected_revision=0,
         payload={
-            "decision": "non_financial",
+            "contract": "stillcent.canonical-label/2",
+            "decision": "none",
             "operational_class": "non_financial",
             "event_state": "no_event",
             "financial_family": None,
             "payment_rail": None,
-            "events": [],
+            "event": None,
             "uncertain": False,
             "notes": "synthetic disagreement",
         },
@@ -421,7 +338,7 @@ def test_adjudication_requires_disagreement_and_binds_resolved_revision_hashes(
         source_id=source_id,
         reviewer_id="adjudicator",
         expected_revision=0,
-        payload=_posted_payload(record),
+        payload=_posted_v2_payload(record),
         adjudicated=True,
     )
 
@@ -482,52 +399,10 @@ def test_v2_submission_projects_direct_extractor_without_analyzer_candidates(tmp
     assert store.latest_annotation(source_id, "reviewer-one")["canonical_label"]["contract"] == "stillcent.canonical-label/2"
     preview = service.target_preview(source_id, "reviewer-one")
     assert preview["convertible"] is True
-    assert preview["target_contract"] == "stillcent.sms-extractor/1"
+    assert preview["target_contract"] == "stillcent.alert-extractor/2"
     assert preview["target"]["amount"]["value"] == "42.50"
     assert preview["target"]["account"]["evidence"]["text"] == "**7788"
     assert "candidate_id" not in json.dumps(preview)
-
-
-def test_v2_drafts_and_explicit_transition_preserve_legacy_revisions(tmp_path: Path) -> None:
-    store, record = _store(tmp_path, pool="annotation_training")
-    service = WorkbenchService(store)
-    source_id = record["source_id"]
-    legacy = service.submit(
-        source_id=source_id,
-        reviewer_id="reviewer-one",
-        expected_revision=0,
-        payload=_posted_payload(record),
-    )
-    assert legacy["revision"] == 1
-    assert store.latest_annotation(source_id, "reviewer-one")["canonical_label"]["contract"] == "stillcent.canonical-label/1"
-    draft = service.save_draft(
-        source_id=source_id,
-        reviewer_id="reviewer-one",
-        expected_revision=1,
-        payload={"contract": "stillcent.canonical-label/2", "decision": "posted"},
-    )
-    assert draft["revision"] == 2
-    latest_draft = store.latest_annotation(source_id, "reviewer-one")
-    assert latest_draft["canonical_label"] is None
-    assert latest_draft["payload"]["contract"] == "stillcent.canonical-label/2"
-    with pytest.raises(WorkbenchValidationError, match="legacy v1"):
-        service.save_draft(
-            source_id=source_id,
-            reviewer_id="reviewer-one",
-            expected_revision=2,
-            payload={"decision": "posted"},
-        )
-    posted = service.submit(
-        source_id=source_id,
-        reviewer_id="reviewer-one",
-        expected_revision=2,
-        payload=_posted_v2_payload(record),
-    )
-    assert posted["revision"] == 3
-    history = service.view_row(source_id, "reviewer-one")["annotation_history"]
-    assert [item["revision"] for item in history] == [1, 2, 3]
-    assert history[0]["canonical_label"]["contract"] == "stillcent.canonical-label/1"
-    assert service.target_preview(source_id, "reviewer-one")["target_contract"] == "stillcent.sms-extractor/1"
 
 
 def test_v2_invalid_grounding_and_decision_do_not_append_revision(tmp_path: Path) -> None:
@@ -543,7 +418,7 @@ def test_v2_invalid_grounding_and_decision_do_not_append_revision(tmp_path: Path
             expected_revision=0,
             payload=payload,
         )
-    assert store.current_revision(source_id, "reviewer-one") == 0
+    assert store.latest_annotation(source_id, "reviewer-one") is None
     bad_offset = _posted_v2_payload(record)
     bad_offset["event"]["account_span"]["start_scalar"] = 0
     bad_offset["event"]["account_span"]["end_scalar"] = 6
@@ -554,7 +429,7 @@ def test_v2_invalid_grounding_and_decision_do_not_append_revision(tmp_path: Path
             expected_revision=0,
             payload=bad_offset,
         )
-    assert store.current_revision(source_id, "reviewer-one") == 0
+    assert store.latest_annotation(source_id, "reviewer-one") is None
     payload = _posted_v2_payload(record)
     payload["decision"] = "unknown"
     payload["event"] = None
@@ -565,7 +440,7 @@ def test_v2_invalid_grounding_and_decision_do_not_append_revision(tmp_path: Path
             expected_revision=0,
             payload=payload,
         )
-    assert store.current_revision(source_id, "reviewer-one") == 0
+    assert store.latest_annotation(source_id, "reviewer-one") is None
 
 
 def test_v2_protected_review_keeps_direct_preview_blind_until_reveal(tmp_path: Path) -> None:
@@ -620,7 +495,7 @@ def test_durable_resume_and_reviewer_unfinished_queue(tmp_path: Path) -> None:
         source_id=source_id,
         reviewer_id="reviewer-one",
         expected_revision=0,
-        payload=_posted_payload(record),
+        payload=_posted_v2_payload(record),
     )
     assert reopened.list_rows(
         reviewer_id="reviewer-one",
@@ -649,7 +524,7 @@ def test_export_rejects_stale_or_duplicate_selection(tmp_path: Path) -> None:
     store, record = _store(tmp_path, pool="annotation_training")
     result = WorkbenchService(store).submit(
         source_id=record["source_id"], reviewer_id="reviewer-one",
-        expected_revision=0, payload=_posted_payload(record),
+        expected_revision=0, payload=_posted_v2_payload(record),
     )
     selection = {
         "source_id": record["source_id"], "reviewer_id": "reviewer-one",

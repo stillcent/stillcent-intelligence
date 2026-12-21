@@ -312,7 +312,7 @@ def test_v2_http_annotation_conflict_reveal_preview_backup_and_export(tmp_path: 
 
         with urllib.request.urlopen(_request(server, preview_path)) as resp:
             preview = json.loads(resp.read())
-            assert preview["target_contract"] == "stillcent.sms-extractor/1"
+            assert preview["target_contract"] == "stillcent.alert-extractor/2"
             assert preview["target"]["decision"] == "posted"
 
         with urllib.request.urlopen(_request(server, "/api/backup", payload={})) as resp:

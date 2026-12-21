@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 
-from .currency import parse_money
 from .extractor import SourceSpan, parse_and_normalize_extraction
-from .types import CurrencyProvenance, Direction, EvidenceSpan
+from .types import Direction
 
 
 class OperationalClass(StrEnum):
@@ -39,7 +37,6 @@ class ReviewStatus(StrEnum):
     DRAFT = "draft"
     SUBMITTED = "submitted"
     ADJUDICATED = "adjudicated"
-    SUPERSEDED = "superseded"
 
 
 class PresenceState(StrEnum):
@@ -93,46 +90,6 @@ PAYMENT_RAILS = frozenset(
     }
 )
 
-_EXACT_MONEY_NUMBER = re.compile(
-    r"(?:\d{1,3}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
-)
-
-
-@dataclass(frozen=True, slots=True)
-class CanonicalEvent:
-    amount_span: EvidenceSpan
-    currency: str
-    currency_provenance: CurrencyProvenance
-    direction: Direction
-    direction_span: EvidenceSpan
-    account_state: PresenceState
-    account_span: EvidenceSpan | None
-    counterparty_state: PresenceState
-    counterparty_span: EvidenceSpan | None
-    financial_family: str | None
-    payment_rail: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class CanonicalLabel:
-    contract: str
-    label_id: str
-    source_id: str
-    revision: int
-    status: ReviewStatus
-    decision: CanonicalDecision
-    operational_class: OperationalClass
-    event_state: EventState
-    financial_family: str | None
-    payment_rail: str | None
-    events: tuple[CanonicalEvent, ...]
-    uncertain: bool
-    notes: str
-    reviewer_id: str
-    created_at_epoch_ms: int
-    supersedes_revision: int | None = None
-
-
 @dataclass(frozen=True, slots=True)
 class WeakFacets:
     operational_class: OperationalClass
@@ -150,118 +107,6 @@ class LabelValidationError(ValueError):
 
     def __str__(self) -> str:
         return self.reason_code
-
-
-def validate_canonical_label(label: CanonicalLabel, source: str) -> None:
-    if label.contract != "stillcent.canonical-label/1":
-        raise LabelValidationError("label_contract_invalid")
-    if label.revision < 1 or label.created_at_epoch_ms < 0:
-        raise LabelValidationError("label_provenance_invalid")
-    if not label.label_id or not label.source_id or not label.reviewer_id:
-        raise LabelValidationError("label_identity_missing")
-    if label.revision == 1 and label.supersedes_revision is not None:
-        raise LabelValidationError("label_first_revision_cannot_supersede")
-    if label.revision > 1 and label.supersedes_revision != label.revision - 1:
-        raise LabelValidationError("label_revision_chain_invalid")
-
-    expected_event_counts = {
-        CanonicalDecision.POSTED: 1,
-        CanonicalDecision.NOT_POSTED: 0,
-        CanonicalDecision.NON_FINANCIAL: 0,
-        CanonicalDecision.AMBIGUOUS: 0,
-    }
-    if label.decision == CanonicalDecision.MULTIPLE_EVENT:
-        if len(label.events) < 2:
-            raise LabelValidationError("label_multiple_event_requires_two_events")
-    elif len(label.events) != expected_event_counts[label.decision]:
-        raise LabelValidationError("label_event_count_inconsistent")
-
-    expected_axes = {
-        CanonicalDecision.POSTED: {
-            (OperationalClass.POSTED_CANDIDATE, EventState.POSTED)
-        },
-        CanonicalDecision.NOT_POSTED: {
-            (OperationalClass.FINANCIAL_NON_POSTED, EventState.NOT_POSTED)
-        },
-        CanonicalDecision.NON_FINANCIAL: {
-            (OperationalClass.NON_FINANCIAL, EventState.NO_EVENT),
-            (OperationalClass.INVALID_OUTGOING, EventState.NO_EVENT),
-        },
-        CanonicalDecision.AMBIGUOUS: {
-            (OperationalClass.AMBIGUOUS, EventState.UNKNOWN)
-        },
-        CanonicalDecision.MULTIPLE_EVENT: {
-            (OperationalClass.POSTED_CANDIDATE, EventState.POSTED)
-        },
-    }
-    if (label.operational_class, label.event_state) not in expected_axes[label.decision]:
-        raise LabelValidationError("label_taxonomy_axes_inconsistent")
-    _validate_facets(label.financial_family, label.payment_rail)
-    for event in label.events:
-        _validate_event(event, source)
-    if label.decision == CanonicalDecision.POSTED:
-        event = label.events[0]
-        if (
-            label.financial_family != event.financial_family
-            or label.payment_rail != event.payment_rail
-        ):
-            raise LabelValidationError("label_event_facets_inconsistent")
-
-
-def canonical_label_to_dict(label: CanonicalLabel) -> dict:
-    """Return the JSON contract form without duplicating private evidence text."""
-
-    value = asdict(label)
-    for event in value["events"]:
-        for field in (
-            "amount_span",
-            "direction_span",
-            "account_span",
-            "counterparty_span",
-        ):
-            if event[field] is not None:
-                event[field].pop("text", None)
-    return value
-
-
-def _validate_event(event: CanonicalEvent, source: str) -> None:
-    _validate_span(event.amount_span, source, "label_amount_span_invalid")
-    if len(event.currency) != 3 or event.currency != event.currency.upper():
-        raise LabelValidationError("label_currency_invalid")
-    number_matches = _EXACT_MONEY_NUMBER.findall(event.amount_span.text)
-    if len(number_matches) != 1:
-        raise LabelValidationError("label_amount_evidence_not_exact_money")
-    try:
-        parse_money(
-            number_matches[0],
-            currency=event.currency,
-            provenance=event.currency_provenance,
-        )
-    except ValueError as exc:
-        raise LabelValidationError("label_amount_evidence_not_exact_money") from exc
-    _validate_span(event.direction_span, source, "label_direction_span_invalid")
-    _validate_presence(event.account_state, event.account_span, source, "account")
-    _validate_presence(event.counterparty_state, event.counterparty_span, source, "counterparty")
-    _validate_facets(event.financial_family, event.payment_rail)
-
-
-def _validate_presence(
-    state: PresenceState, span: EvidenceSpan | None, source: str, field: str
-) -> None:
-    if state == PresenceState.PRESENT and span is None:
-        raise LabelValidationError(f"label_{field}_present_without_span")
-    if state != PresenceState.PRESENT and span is not None:
-        raise LabelValidationError(f"label_{field}_nonpresent_with_span")
-    if span is not None:
-        _validate_span(span, source, f"label_{field}_span_invalid")
-
-
-def _validate_span(span: EvidenceSpan, source: str, reason: str) -> None:
-    if span.start_char < 0 or span.end_char <= span.start_char or span.end_char > len(source):
-        raise LabelValidationError(reason)
-    expected = EvidenceSpan.from_source(source, span.start_char, span.end_char)
-    if span != expected:
-        raise LabelValidationError(reason)
 
 
 def _validate_facets(family: str | None, rail: str | None) -> None:
