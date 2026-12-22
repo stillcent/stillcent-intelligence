@@ -20,15 +20,17 @@ from stillcent_sms.evaluation import (
     AppleFMProvider,
     EvaluationInterrupted,
     ExtractorEvaluationError,
-    InventedMessage,
-    SuppliedRuntime,
-    SyntheticPipelineRun,
     evaluate_apple_foundation_models,
     evaluate_extractor,
 )
 from stillcent_sms.extractor import APPLE_FLAT_FIELDS
 from stillcent_sms.prefilter import prefilter
 from stillcent_sms.provenance import PrivateArtifactError
+from tests.sms_processing.synthetic_pipeline_harness import (
+    InventedMessage,
+    SuppliedRuntime,
+    SyntheticPipelineRun,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]

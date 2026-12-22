@@ -16,7 +16,6 @@ import os
 import secrets
 import sqlite3
 import time
-import uuid
 from contextlib import closing
 from pathlib import Path
 from typing import Protocol
@@ -262,82 +261,6 @@ class SecureWorkbenchStore(WorkbenchStore):
         }
 
 
-def migrate_plaintext_store(
-    source_path: Path,
-    destination_path: Path,
-    *,
-    key_provider: WorkbenchKeyProvider,
-    key_id: str = "workbench-v2",
-) -> dict[str, int]:
-    """Copy and verify a legacy store without deleting or replacing its source."""
-
-    if not source_path.is_file() or destination_path.exists():
-        raise PrivateArtifactError("secure migration paths are not eligible")
-    ensure_private_directory(destination_path.parent)
-    source = WorkbenchStore(source_path)
-    source.verify_revision_chains()
-    key = key_provider.get_or_create_key(key_id)
-    if len(key) != 32:
-        raise PrivateArtifactError("encrypted workbench key must contain exactly 32 bytes")
-    cipher = _sqlcipher_module()
-    temporary = destination_path.with_name(
-        f".{destination_path.name}.pending-{uuid.uuid4().hex}"
-    )
-    try:
-        connection = cipher.connect(str(source_path), timeout=10)
-        try:
-            version = connection.execute("PRAGMA cipher_version").fetchone()
-            if version is None or not version[0]:
-                raise PrivateArtifactError("database driver did not prove SQLCipher support")
-            connection.execute(
-                f"ATTACH DATABASE ? AS encrypted KEY \"x'{key.hex()}'\"",
-                (str(temporary),),
-            )
-            connection.execute("SELECT sqlcipher_export('encrypted')")
-            connection.execute("DETACH DATABASE encrypted")
-        finally:
-            connection.close()
-        os.chmod(temporary, 0o600)
-        pending = SecureWorkbenchStore(
-            temporary,
-            key_provider=key_provider,
-            key_id=key_id,
-        )
-        pending.verify_revision_chains()
-        if not pending.integrity_check():
-            raise PrivateArtifactError(
-                "encrypted workbench migration failed integrity verification"
-            )
-        with closing(source.connect()) as plain, closing(pending.connect()) as encrypted:
-            source_counts = _table_counts(plain)
-            destination_counts = _table_counts(encrypted)
-            source_count = source_counts.get("corpus_rows", 0)
-            destination_count = destination_counts.get("corpus_rows", 0)
-            encrypted.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            encrypted.commit()
-        if source_counts != destination_counts:
-            raise PrivateArtifactError(
-                "encrypted workbench migration did not preserve record counts"
-            )
-        os.replace(temporary, destination_path)
-        fsync_directory(destination_path.parent)
-        activated = SecureWorkbenchStore(
-            destination_path,
-            key_provider=key_provider,
-            key_id=key_id,
-        )
-        activated.verify_revision_chains()
-        if not activated.integrity_check():
-            raise PrivateArtifactError(
-                "activated encrypted workbench migration failed integrity verification"
-            )
-    finally:
-        temporary.unlink(missing_ok=True)
-        Path(f"{temporary}-wal").unlink(missing_ok=True)
-        Path(f"{temporary}-shm").unlink(missing_ok=True)
-    return {"source_count": source_count, "destination_count": destination_count}
-
-
 def _decode_key(encoded: str) -> bytes:
     import base64
 
@@ -348,16 +271,3 @@ def _decode_key(encoded: str) -> bytes:
     if len(key) != 32:
         raise PrivateArtifactError("OS-protected workbench key has an invalid length")
     return key
-
-
-def _table_counts(connection: sqlite3.Connection) -> dict[str, int]:
-    names = connection.execute(
-        "SELECT name FROM sqlite_master "
-        "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    ).fetchall()
-    counts: dict[str, int] = {}
-    for row in names:
-        name = str(row[0])
-        quoted = '"' + name.replace('"', '""') + '"'
-        counts[name] = int(connection.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0])
-    return counts

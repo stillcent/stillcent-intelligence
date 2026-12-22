@@ -39,8 +39,6 @@ from .types import (
 ANALYSIS_CONTRACT_V1 = "stillcent.sms-analysis/1"
 ANALYSIS_CONTRACT_V2 = "stillcent.sms-analysis/2"
 ANALYSIS_CONTRACT_V3 = "stillcent.alert-analysis/3"
-# Backward-compatible name used by historical corpus code and tests.
-ANALYSIS_CONTRACT = ANALYSIS_CONTRACT_V1
 ANALYZER_BEHAVIOR_V2 = "stillcent.structural-sms-analyzer/2"
 ANALYZER_BEHAVIOR_V3 = "stillcent.structural-alert-analyzer/3"
 

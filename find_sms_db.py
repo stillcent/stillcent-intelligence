@@ -1,6 +1,5 @@
 import os
 import shutil
-import plistlib
 
 # Path to your iTunes backup folder
 backup_base = os.path.expandvars(

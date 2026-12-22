@@ -54,7 +54,6 @@ class GateResult(StrEnum):
     ELIGIBLE = "eligible"
     REVIEW_REQUIRED = "review_required"
     NOT_POSTED = "not_posted"
-    MULTIPLE_EVENTS = "multiple_events"
     BLOCKED_BY_MODE = "blocked_by_mode"
     INVALID_OPERATION = "invalid_operation"
 
@@ -124,9 +123,6 @@ class Analysis:
 
     def candidates_of(self, kind: CandidateKind) -> tuple[Candidate, ...]:
         return tuple(candidate for candidate in self.candidates if candidate.kind == kind)
-
-    def candidate_map(self) -> dict[str, Candidate]:
-        return {candidate.candidate_id: candidate for candidate in self.candidates}
 
     @classmethod
     def from_dict(cls, value: dict[str, Any], *, source: str) -> Analysis:
