@@ -63,13 +63,13 @@ GitHub Actions ([.github/workflows/ci.yml](../.github/workflows/ci.yml)) runs on
 `shellcheck-py`, `jsonschema`)—intentionally excluding PyTorch, CUDA, model
 downloads, and private files.
 
-## 3. Optional macOS Apple Foundation Models lane
+## 3. Optional macOS Apple Foundation Models SDK
 
 On Apple Silicon macOS hosts running compatible Apple Intelligence / Xcode
-releases, install `requirements-apple-fm.txt` (`apple-fm-sdk==0.2.1`) to enable
-live `python scripts/run_sms_processing.py evaluate-apple-fm` runs. On WSL or
-Linux, `AppleFMProvider` refuses live execution cleanly and unit tests exercise
-the adapter with fake providers.
+releases, `requirements-apple-fm.txt` (`apple-fm-sdk==0.2.1`) captures the
+pinned macOS SDK version aligned with iOS guided-flat extraction
+(`configs/sms_processing/schemas/apple-fm-flat.schema.json`). Cross-platform
+GGUF model benchmarking uses `benchmark-run` (see [docs/BENCHMARK.md](BENCHMARK.md)).
 
 ## 4. Local raw SMS archive utilities
 

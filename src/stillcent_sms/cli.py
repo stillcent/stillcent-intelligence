@@ -5,26 +5,25 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 from collections.abc import Sequence
 from pathlib import Path
 
 from .corpus import build_private_corpus
-from .evaluation import (
-    EvaluationInterrupted,
-    evaluate_apple_foundation_models,
-    evaluate_extractor,
-)
 from .prefilter import prefilter
-from .provenance import PrivateArtifactError, file_sha256, require_private_output
-from .workbench.native_import import AesGcmBundleDecryptor, NativeTraceImporter
-from .workbench.secure_store import (
-    KeyringKeyProvider,
-    SecureWorkbenchStore,
-)
-from .workbench.service import WorkbenchService
-from .workbench.store import WorkbenchStore
-from .workbench.web import WorkbenchWebServer
+from .provenance import PrivateArtifactError, require_private_output
+
+
+_EXPORT_FORMAT_MAP: dict[str, tuple[str, ...]] = {
+    "a": ("format_a",),
+    "b": ("format_b",),
+    "both": ("format_a", "format_b"),
+}
+
+_BENCHMARK_FORMAT_MAP: dict[str, tuple[str, ...]] = {
+    "format_a": ("format_a_offsets",),
+    "format_b": ("format_b_text_only",),
+    "both": ("format_a_offsets", "format_b_text_only"),
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,70 +41,6 @@ def build_parser() -> argparse.ArgumentParser:
     pf = subparsers.add_parser("prefilter", help="run deterministic prefilter on stdin text")
     pf.add_argument("--text", type=str, help="message body (reads stdin if omitted)")
 
-    subparsers.add_parser("init-workbench", help="import the current canonical manifest")
-    serve = subparsers.add_parser("serve-workbench", help="serve the loopback-only workbench")
-    serve.add_argument("--port", type=int, default=8765)
-    subparsers.add_parser("backup-workbench", help="create and verify a local SQLite backup")
-    export = subparsers.add_parser(
-        "export-workbench", help="export explicitly selected revisions as an encrypted bundle"
-    )
-    export.add_argument(
-        "--selection-manifest",
-        type=Path,
-        required=True,
-        help="private JSON list of exact source, reviewer, revision, and revision hash",
-    )
-    export.add_argument(
-        "--consent-local-encrypted-export",
-        action="store_true",
-        help="confirm this explicit local encrypted export",
-    )
-
-    native_import = subparsers.add_parser(
-        "import-native-trace",
-        help="explicitly import one encrypted Android or iOS trace bundle",
-    )
-    native_import.add_argument("--bundle", type=Path, required=True)
-    native_import.add_argument("--key-id", default="native-trace-import-v1")
-
-    evaluation = subparsers.add_parser(
-        "evaluate-extractor",
-        help="evaluate the direct extractor with a local GGUF",
-    )
-    evaluation.add_argument("--gguf", type=Path, required=True)
-    evaluation.add_argument(
-        "--suite",
-        choices=("synthetic", "grandfathered", "private-canonical"),
-        required=True,
-    )
-    evaluation.add_argument("--output-dir", type=Path, required=True)
-    evaluation.add_argument("--account-catalog", type=Path)
-    evaluation.add_argument("--primary-currency", default="INR")
-    evaluation.add_argument("--profile", action="append", dest="profiles")
-    evaluation.add_argument("--n-ctx", type=int, default=4096)
-    evaluation.add_argument("--n-gpu-layers", type=int, default=-1)
-    evaluation.add_argument("--seed", type=int, default=0)
-    evaluation.add_argument("--max-tokens", type=int, default=512)
-    evaluation.add_argument("--no-grammar", action="store_true")
-    evaluation.add_argument("--no-prefilter", action="store_true")
-
-    apple = subparsers.add_parser(
-        "evaluate-apple-fm",
-        help="evaluate locally with Apple's macOS Foundation Models SDK",
-    )
-    apple.add_argument(
-        "--suite",
-        choices=("synthetic", "grandfathered", "private-canonical"),
-        default="synthetic",
-    )
-    apple.add_argument("--output-dir", type=Path, required=True)
-    apple.add_argument("--account-catalog", type=Path)
-    apple.add_argument("--locale", default="en_US")
-    apple.add_argument("--primary-currency", default="INR")
-    apple.add_argument("--profile", action="append", dest="profiles")
-    apple.add_argument("--max-tokens", type=int, default=512)
-    apple.add_argument("--no-prefilter", action="store_true")
-
     sync = subparsers.add_parser(
         "sync-native-assets",
         help="build release manifest and sync/verify assets into Android and iOS",
@@ -113,43 +48,276 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--check", action="store_true")
     sync.add_argument("--manifest-only", action="store_true")
     sync.add_argument("--target", choices=("all", "android", "ios"), default="all")
+
+    ingest = subparsers.add_parser(
+        "studio-ingest",
+        help="ingest SMS JSON and/or global-alerts-v1 into Dataset Studio SQLite",
+    )
+    ingest.add_argument("--sms-json", type=Path)
+    ingest.add_argument("--include-global-alerts", action="store_true")
+    ingest.add_argument("--db", type=Path)
+    ingest.add_argument("--primary-currency", default="INR")
+
+    synth = subparsers.add_parser(
+        "studio-generate-synthetic",
+        help="generate multi-channel synthetic alerts with exact Unicode-scalar spans",
+    )
+    synth.add_argument("--count", type=int, default=600)
+    synth.add_argument("--seed", type=int, default=42)
+    synth.add_argument("--output", type=Path)
+    synth.add_argument("--ingest", action="store_true")
+    synth.add_argument("--db", type=Path)
+
+    split = subparsers.add_parser(
+        "studio-split",
+        help="assign template-disjoint stratified train/val/test splits",
+    )
+    split.add_argument("--train", type=float, default=0.75)
+    split.add_argument("--val", type=float, default=0.10)
+    split.add_argument("--test", type=float, default=0.15)
+    split.add_argument("--seed", type=int, default=42)
+    split.add_argument("--reset", action="store_true")
+    split.add_argument("--db", type=Path)
+
+    serve = subparsers.add_parser(
+        "studio-serve",
+        help="serve the local loopback-only Dataset Studio web UI",
+    )
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--db", type=Path)
+
+    export = subparsers.add_parser(
+        "studio-export",
+        help="export leakage-verified Colab JSONL splits (Format A / Format B)",
+    )
+    export.add_argument("--output-dir", type=Path, required=True)
+    export.add_argument("--format", choices=("a", "b", "both"), default="both")
+    export.add_argument("--include-excluded", action="store_true")
+    export.add_argument("--db", type=Path)
+
+    stats = subparsers.add_parser(
+        "studio-stats",
+        help="print aggregate Dataset Studio statistics and split isolation",
+    )
+    stats.add_argument("--db", type=Path)
+
+    bench_run = subparsers.add_parser(
+        "benchmark-run",
+        help="run dual-format (Format A vs Format B) local GGUF benchmark",
+    )
+    bench_run.add_argument("--gguf", type=Path, required=True)
+    bench_run.add_argument(
+        "--source",
+        choices=("studio-test", "global-alerts", "jsonl"),
+        default="studio-test",
+    )
+    bench_run.add_argument("--dataset", type=Path)
+    bench_run.add_argument(
+        "--format",
+        choices=("format_a", "format_b", "both"),
+        default="both",
+    )
+    bench_run.add_argument("--model-name", type=str)
+    bench_run.add_argument("--db", type=Path)
+    bench_run.add_argument("--n-ctx", type=int, default=4096)
+    bench_run.add_argument("--n-gpu-layers", type=int, default=-1)
+    bench_run.add_argument("--seed", type=int, default=0)
+    bench_run.add_argument("--max-tokens", type=int, default=512)
+    bench_run.add_argument("--no-grammar", action="store_true")
+    bench_run.add_argument("--no-prefilter", action="store_true")
+
+    bench_cmp = subparsers.add_parser(
+        "benchmark-compare",
+        help="print aggregate comparison across saved benchmark runs",
+    )
+    bench_cmp.add_argument("--db", type=Path)
+
     return parser
+
+
+def _resolve_private_path(repo_root: Path, path: Path) -> Path:
+    resolved_root = repo_root.resolve()
+    candidate = path if path.is_absolute() else resolved_root / path
+    return require_private_output(resolved_root, candidate)
+
+
+def _resolve_studio_db(repo_root: Path, db_arg: Path | None) -> Path:
+    from .studio.store import default_studio_db_path
+
+    resolved_root = repo_root.resolve()
+    if db_arg is None:
+        return default_studio_db_path(resolved_root)
+    return _resolve_private_path(resolved_root, db_arg)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    repo_root = args.repo_root.resolve()
     try:
         if args.command == "prefilter":
             body = args.text if args.text is not None else sys.stdin.read()
             res = prefilter(body)
             print(json.dumps({"decision": res.decision, "reason": res.reason}, sort_keys=True))
             return 0
+
         if args.command == "sync-native-assets":
-            scripts_dir = str((args.repo_root.resolve() / "scripts"))
+            scripts_dir = str(repo_root / "scripts")
             if scripts_dir not in sys.path:
                 sys.path.insert(0, scripts_dir)
             import sync_native_assets  # type: ignore[import-not-found]
 
             return sync_native_assets.sync(
-                args.repo_root.resolve(),
+                repo_root,
                 check=args.check,
                 manifest_only=args.manifest_only,
                 target=args.target,
             )
+
         if args.command == "build-corpus":
-            summary = build_private_corpus(args.repo_root, args.config)
+            summary = build_private_corpus(repo_root, args.config)
             print(json.dumps(summary, sort_keys=True))
             return 0
-        if args.command == "evaluate-extractor":
+
+        if args.command == "studio-ingest":
+            from .studio.ingest import ingest_global_alerts_v1, ingest_sms_json
+            from .studio.store import StudioStore
+
+            if args.sms_json is None and not args.include_global_alerts:
+                raise PrivateArtifactError(
+                    "studio-ingest requires --sms-json and/or --include-global-alerts"
+                )
+            db_path = _resolve_studio_db(repo_root, args.db)
+            result: dict[str, object] = {"status": "ok"}
+            with StudioStore(db_path) as store:
+                if args.sms_json is not None:
+                    sms_path = (
+                        args.sms_json
+                        if args.sms_json.is_absolute()
+                        else repo_root / args.sms_json
+                    )
+                    result["sms_json"] = ingest_sms_json(
+                        store,
+                        sms_path,
+                        primary_currency=args.primary_currency,
+                    )
+                if args.include_global_alerts:
+                    result["global_alerts_v1"] = ingest_global_alerts_v1(store, repo_root)
+            print(json.dumps(result, sort_keys=True))
+            return 0
+
+        if args.command == "studio-generate-synthetic":
+            from .studio.ingest import ingest_synthetic_records
+            from .studio.store import StudioStore
+            from .studio.synthetic import generate_synthetic_dataset, write_synthetic_jsonl
+
+            output_path = (
+                _resolve_private_path(repo_root, args.output)
+                if args.output is not None
+                else None
+            )
+            db_path = _resolve_studio_db(repo_root, args.db) if args.ingest else None
+            records = generate_synthetic_dataset(
+                repo_root,
+                count=args.count,
+                seed=args.seed,
+            )
+            summary_out: dict[str, object] = {
+                "status": "ok",
+                "generated_count": len(records),
+                "seed": args.seed,
+            }
+            if output_path is not None:
+                summary_out["output"] = write_synthetic_jsonl(records, output_path)
+            if db_path is not None:
+                with StudioStore(db_path) as store:
+                    summary_out["ingest"] = ingest_synthetic_records(store, records)
+            print(json.dumps(summary_out, sort_keys=True))
+            return 0
+
+        if args.command == "studio-split":
+            from .studio.ingest import assign_stratified_splits
+            from .studio.store import StudioStore
+
+            db_path = _resolve_studio_db(repo_root, args.db)
+            with StudioStore(db_path) as store:
+                split_summary = assign_stratified_splits(
+                    store,
+                    train_ratio=args.train,
+                    val_ratio=args.val,
+                    test_ratio=args.test,
+                    seed=args.seed,
+                    reset=args.reset,
+                )
+            print(json.dumps(split_summary, sort_keys=True))
+            return 0
+
+        if args.command == "studio-serve":
+            from .studio.store import StudioStore
+            from .studio.web import StudioWebServer
+
+            db_path = _resolve_studio_db(repo_root, args.db)
+            with StudioStore(db_path) as store:
+                server = StudioWebServer(store, repo_root, port=args.port)
+                print(json.dumps({"status": "serving", "url": server.url}, sort_keys=True))
+                sys.stdout.flush()
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    pass
+                finally:
+                    server.close()
+            return 0
+
+        if args.command == "studio-export":
+            from .studio.ingest import export_colab_jsonl
+            from .studio.store import StudioStore
+
+            db_path = _resolve_studio_db(repo_root, args.db)
+            output_dir = _resolve_private_path(repo_root, args.output_dir)
+            with StudioStore(db_path) as store:
+                manifest = export_colab_jsonl(
+                    store,
+                    repo_root,
+                    output_dir,
+                    formats=_EXPORT_FORMAT_MAP[args.format],
+                    include_prefilter_excluded=args.include_excluded,
+                )
+            print(json.dumps(manifest, sort_keys=True))
+            return 0
+
+        if args.command == "studio-stats":
+            from .studio.store import StudioStore
+
+            db_path = _resolve_studio_db(repo_root, args.db)
+            with StudioStore(db_path) as store:
+                stats_summary = store.overview_stats()
+            print(json.dumps(stats_summary, sort_keys=True))
+            return 0
+
+        if args.command == "benchmark-run":
+            from .benchmark.runner import BenchmarkError, run_dual_format_benchmark
+
+            if args.db is not None:
+                db_path: Path | None = _resolve_studio_db(repo_root, args.db)
+            elif args.source == "studio-test":
+                db_path = _resolve_studio_db(repo_root, None)
+            else:
+                db_path = None
+            gguf_path = args.gguf if args.gguf.is_absolute() else repo_root / args.gguf
+            dataset_path = (
+                (args.dataset if args.dataset.is_absolute() else repo_root / args.dataset)
+                if args.dataset is not None
+                else None
+            )
             try:
-                summary = evaluate_extractor(
-                    args.repo_root,
-                    gguf=args.gguf,
-                    suite=args.suite,
-                    output_dir=args.output_dir,
-                    account_catalog=args.account_catalog,
-                    primary_currency=args.primary_currency,
-                    enabled_profile_ids=tuple(args.profiles or ("core-en", "india")),
+                run_summary = run_dual_format_benchmark(
+                    repo_root,
+                    gguf=gguf_path,
+                    source=args.source,
+                    dataset_path=dataset_path,
+                    db_path=db_path,
+                    formats=_BENCHMARK_FORMAT_MAP[args.format],
+                    model_name=args.model_name,
                     n_ctx=args.n_ctx,
                     n_gpu_layers=args.n_gpu_layers,
                     seed=args.seed,
@@ -157,159 +325,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                     grammar_enabled=not args.no_grammar,
                     apply_prefilter=not args.no_prefilter,
                 )
-            except EvaluationInterrupted as exc:
-                print(
-                    json.dumps(
-                        {
-                            "status": "interrupted",
-                            "completed_rows": exc.completed_rows,
-                            "total_rows": exc.total_rows,
-                        },
-                        sort_keys=True,
-                    )
-                )
-                return 130
-            print(json.dumps(summary, sort_keys=True))
-            return 0
-        if args.command == "evaluate-apple-fm":
-            try:
-                summary = evaluate_apple_foundation_models(
-                    args.repo_root,
-                    suite=args.suite,
-                    output_dir=args.output_dir,
-                    account_catalog=args.account_catalog,
-                    locale=args.locale,
-                    primary_currency=args.primary_currency,
-                    enabled_profile_ids=tuple(args.profiles or ("core-en", "india")),
-                    max_tokens=args.max_tokens,
-                    apply_prefilter=not args.no_prefilter,
-                )
-            except EvaluationInterrupted as exc:
-                print(
-                    json.dumps(
-                        {
-                            "status": "interrupted",
-                            "completed_rows": exc.completed_rows,
-                            "total_rows": exc.total_rows,
-                        },
-                        sort_keys=True,
-                    )
-                )
-                return 130
-            print(json.dumps(summary, sort_keys=True))
-            return 0
-        store, private_root = _current_workbench(args.repo_root)
-        _require_secure_store(store)
-        if args.command == "init-workbench":
-            count = _import_current_manifest(store, private_root)
-            print(json.dumps({"status": "ready", "row_count": count}, sort_keys=True))
-            return 0
-        if args.command == "serve-workbench":
-            _import_current_manifest(store, private_root)
-            importer = NativeTraceImporter(
-                store,
-                expected_release_hash=_release_manifest_sha256(args.repo_root),
-            )
-            server = WorkbenchWebServer(
-                WorkbenchService(store, native_trace_importer=importer, private_root=private_root),
-                port=args.port,
-                backup_root=private_root / "workbench" / "backups",
-                export_root=private_root / "workbench" / "exports",
-            )
-            print(json.dumps({"status": "serving", "url": server.url}, sort_keys=True))
-            try:
-                server.serve_forever()
+            except BenchmarkError as exc:
+                print(json.dumps({"status": "failed", "reason": str(exc)}, sort_keys=True))
+                return 2
             except KeyboardInterrupt:
-                server.close()
+                print(json.dumps({"status": "interrupted"}, sort_keys=True))
+                return 130
+            print(json.dumps(run_summary, sort_keys=True))
+            return 130 if run_summary.get("status") == "interrupted" else 0
+
+        if args.command == "benchmark-compare":
+            from .benchmark.runner import compare_benchmark_runs
+            from .studio.store import StudioStore
+
+            db_path = _resolve_studio_db(repo_root, args.db)
+            with StudioStore(db_path) as store:
+                comparison = compare_benchmark_runs(store)
+            print(json.dumps({"runs": comparison}, sort_keys=True))
             return 0
-        if args.command == "backup-workbench":
-            result = store.create_backup(private_root / "workbench" / "backups")
-            print(json.dumps(result, sort_keys=True))
-            return 0
-        if args.command == "import-native-trace":
-            provider = KeyringKeyProvider()
-            decryptor = AesGcmBundleDecryptor(provider.get_existing_key(args.key_id))
-            importer = NativeTraceImporter(
-                store,
-                expected_release_hash=_release_manifest_sha256(args.repo_root),
-            )
-            result = importer.import_bundle(
-                args.bundle.resolve(),
-                decryptor=decryptor,
-                imported_at_epoch_ms=time.time_ns() // 1_000_000,
-            )
-            print(
-                json.dumps(
-                    {
-                        "status": "imported",
-                        "record_count": result["record_count"],
-                        "replayed": result["replayed"],
-                    },
-                    sort_keys=True,
-                )
-            )
-            return 0
-        if args.command == "export-workbench":
-            selection_path = args.selection_manifest.resolve()
-            if not selection_path.is_relative_to(private_root.resolve()):
-                raise PrivateArtifactError("export selection must stay under PRIVATE_DATA")
-            try:
-                selected_revisions = json.loads(selection_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-                raise PrivateArtifactError("export selection manifest is unreadable") from exc
-            result = store.export_labels(
-                private_root / "workbench" / "exports",
-                explicit_consent=args.consent_local_encrypted_export,
-                selected_revisions=selected_revisions,
-            )
-            print(json.dumps(result, sort_keys=True))
-            return 0
-    except PrivateArtifactError as exc:
+
+    except (PrivateArtifactError, ValueError, FileNotFoundError) as exc:
         print(json.dumps({"status": "failed", "reason": str(exc)}, sort_keys=True))
         return 2
     return 2
-
-
-def _current_workbench(repo_root: Path) -> tuple[WorkbenchStore, Path]:
-    repo_root = repo_root.resolve()
-    private_root = _private_root(repo_root)
-    secure_database = require_private_output(
-        repo_root, private_root / "workbench" / "workbench-v2.sqlite3"
-    )
-    return (
-        SecureWorkbenchStore(
-            secure_database,
-            key_provider=KeyringKeyProvider(),
-        ),
-        private_root,
-    )
-
-
-def _require_secure_store(store: WorkbenchStore) -> None:
-    if not isinstance(store, SecureWorkbenchStore):
-        raise PrivateArtifactError("workbench command requires encrypted SQLCipher storage")
-
-
-def _private_root(repo_root: Path) -> Path:
-    resolved = repo_root.resolve()
-    return require_private_output(resolved, resolved / "PRIVATE_DATA" / "sms_processing")
-
-
-def _release_manifest_sha256(repo_root: Path) -> str:
-    manifest = repo_root.resolve() / "configs" / "sms_processing" / "release-manifest.json"
-    try:
-        return file_sha256(manifest)
-    except OSError as exc:
-        raise PrivateArtifactError("native integration release manifest is unavailable") from exc
-
-
-def _import_current_manifest(store: WorkbenchStore, private_root: Path) -> int:
-    try:
-        current = json.loads((private_root / "CURRENT.json").read_text(encoding="utf-8"))
-        run_id = current["run_id"]
-    except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
-        raise PrivateArtifactError("current canonical corpus pointer is invalid") from exc
-    if not isinstance(run_id, str) or not run_id:
-        raise PrivateArtifactError("current canonical corpus pointer is invalid")
-    manifest = private_root / "runs" / run_id / "canonical_manifest.jsonl"
-    return store.import_manifest(manifest, corpus_run_id=run_id)

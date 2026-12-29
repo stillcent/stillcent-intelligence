@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StillCent Dataset Studio</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2032%2032%27%3E%3Crect%20width%3D%2732%27%20height%3D%2732%27%20rx%3D%276%27%20fill%3D%27%231C1917%27%2F%3E%3Ctext%20x%3D%2716%27%20y%3D%2721%27%20text-anchor%3D%27middle%27%20font-family%3D%27sans-serif%27%20font-size%3D%2713%27%20font-weight%3D%27700%27%20fill%3D%27%23FAF8F4%27%3ESC%3C%2Ftext%3E%3C%2Fsvg%3E"
+  />
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <!-- Top Header & Navigation -->
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-mark" aria-hidden="true">SC</span>
+        <div class="brand-text">
+          <div class="brand-eyebrow">LOCAL LOOPBACK · OFFLINE STUDIO</div>
+          <h1 class="brand-title">StillCent Dataset Studio</h1>
+        </div>
+      </div>
+
+      <nav class="tab-nav" role="tablist" aria-label="Dataset Studio Sections">
+        <button
+          id="tab-btn-explorer"
+          class="tab-btn is-active"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-explorer"
+          data-tab="explorer"
+          type="button"
+        >
+          <span class="tab-label">Dataset Explorer</span>
+          <span id="tab-badge-explorer" class="tab-badge">0</span>
+        </button>
+        <button
+          id="tab-btn-labeling"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-labeling"
+          data-tab="labeling"
+          type="button"
+        >
+          <span class="tab-label">Grounded Labeling</span>
+          <span id="tab-badge-labeling" class="tab-badge">0</span>
+        </button>
+        <button
+          id="tab-btn-benchmarks"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-benchmarks"
+          data-tab="benchmarks"
+          type="button"
+        >
+          <span class="tab-label">Benchmark Comparison</span>
+          <span id="tab-badge-benchmarks" class="tab-badge">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="btn-open-splits" class="btn btn-secondary" type="button">
+          Assign Splits
+        </button>
+        <button id="btn-open-export" class="btn btn-primary" type="button">
+          Export Colab JSONL
+        </button>
+      </div>
+    </header>
+
+    <!-- Global Toast Notification -->
+    <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- ==================== TAB 1: DATASET EXPLORER ==================== -->
+      <section
+        id="panel-explorer"
+        class="tab-panel is-active"
+        role="tabpanel"
+        aria-labelledby="tab-btn-explorer"
+      >
+        <!-- KPI Strip -->
+        <div class="kpi-strip" id="kpi-strip">
+          <article class="kpi-card">
+            <div class="kpi-label">Total Rows</div>
+            <div class="kpi-value" id="kpi-total-rows">—</div>
+            <div class="kpi-sub" id="kpi-total-sub">Incoming / Outgoing</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Unique Templates</div>
+            <div class="kpi-value" id="kpi-unique-templates">—</div>
+            <div class="kpi-sub" id="kpi-templates-sub">Deduplicated structure</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Reaches SLM</div>
+            <div class="kpi-value" id="kpi-reaches-slm">—</div>
+            <div class="kpi-sub" id="kpi-slm-sub">Passed prefilter</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Labeled Coverage</div>
+            <div class="kpi-value" id="kpi-labeled-pct">—</div>
+            <div class="kpi-progress-track">
+              <div class="kpi-progress-fill" id="kpi-labeled-bar"></div>
+            </div>
+            <div class="kpi-sub" id="kpi-labeled-sub">0 labeled rows</div>
+          </article>
+          <article class="kpi-card kpi-card-wide">
+            <div class="kpi-label-row">
+              <span class="kpi-label">Splits &amp; Leakage Guard</span>
+              <span class="isolation-badge" id="kpi-isolation-badge">Checking…</span>
+            </div>
+            <div class="split-pill-row" id="kpi-split-pills"></div>
+          </article>
+        </div>
+
+        <!-- Active Filter Chips -->
+        <div class="active-filters-bar" id="active-filters-bar" hidden>
+          <span class="eyebrow">ACTIVE FILTERS</span>
+          <div class="filter-chips" id="active-filter-chips"></div>
+          <button id="btn-clear-filters" class="btn-link" type="button">Clear all</button>
+        </div>
+
+        <!-- 4 Interactive Charts Grid -->
+        <div class="charts-grid">
+          <!-- Chart 1: Composition Donut -->
+          <article class="card chart-card">
+            <div class="card-header">
+              <div>
+                <div class="eyebrow">COMPOSITION</div>
+                <h2 class="card-title">Semantic Category Breakdown</h2>
+              </div>
+              <div class="chart-controls">
+                <div class="segmented" role="group" aria-label="Composition granularity">
+                  <button class="seg-btn is-active" data-comp-mode="macro" type="button">Macro (3)</button>
+                  <button class="seg-btn" data-comp-mode="category" type="button">Detailed (27)</button>
+                </div>
+                <select id="comp-metric-select" class="select-compact" aria-label="Composition metric">
+                  <option value="row_count">All Rows</option>
+                  <option value="reaches_slm_rows">Reaches SLM</option>
+                  <option value="unique_templates">Unique Templates</option>
+                </select>
+              </div>
+            </div>
+            <div class="chart-body" id="chart-composition"></div>
+          </article>
+
+          <!-- Chart 2: Prefilter & Labeling Funnel -->
+          <article class="card chart-card">
+            <div class="card-header">
+              <div>
+                <div class="eyebrow">PIPELINE FUNNEL</div>
+                <h2 class="card-title">Prefilter &amp; Labeling Funnel</h2>
+              </div>
+              <span class="card-hint">Click any stage to filter</span>
+            </div>
+            <div class="chart-body" id="chart-funnel"></div>
+          </article>
+
+          <!-- Chart 3: Template Leverage & Long-Tail Pareto -->
+          <article class="card chart-card">
+            <div class="card-header">
+              <div>
+                <div class="eyebrow">TEMPLATE LEVERAGE</div>
+                <h2 class="card-title">Long-Tail Coverage &amp; Diversity</h2>
+              </div>
+              <div class="segmented" role="group" aria-label="Template chart view">
+                <button class="seg-btn is-active" data-pareto-mode="pareto" type="button">Cumulative Pareto</button>
+                <button class="seg-btn" data-pareto-mode="per_category" type="button">Templates / Category</button>
+              </div>
+            </div>
+            <div class="chart-body" id="chart-pareto"></div>
+          </article>
+
+          <!-- Chart 4: Channel / Top Senders / Timeline -->
+          <article class="card chart-card">
+            <div class="card-header">
+              <div>
+                <div class="eyebrow">DISTRIBUTION</div>
+                <h2 class="card-title" id="chart-slice-title">Channel Mix</h2>
+              </div>
+              <div class="segmented" role="group" aria-label="Slice chart view">
+                <button class="seg-btn is-active" data-slice-mode="channels" type="button">Channels</button>
+                <button class="seg-btn" data-slice-mode="senders" type="button">Top Senders</button>
+                <button class="seg-btn" data-slice-mode="timeline" type="button">Timeline</button>
+              </div>
+            </div>
+            <div class="chart-body" id="chart-slice"></div>
+          </article>
+        </div>
+
+        <!-- Message Explorer Table -->
+        <article class="card explorer-table-card">
+          <div class="explorer-toolbar">
+            <div class="toolbar-left">
+              <div class="search-box">
+                <input
+                  id="filter-search"
+                  type="search"
+                  class="input-text"
+                  placeholder="Search message text, sender, template…"
+                  aria-label="Search messages"
+                />
+              </div>
+              <select id="filter-prefilter" class="select-compact" aria-label="Prefilter decision">
+                <option value="">Prefilter: All</option>
+                <option value="pass">Prefilter: Pass (SLM)</option>
+                <option value="exclude">Prefilter: Exclude</option>
+              </select>
+              <select id="filter-split" class="select-compact" aria-label="Split">
+                <option value="">Split: All</option>
+                <option value="train">Split: Train</option>
+                <option value="val">Split: Val</option>
+                <option value="test">Split: Test</option>
+                <option value="unassigned">Split: Unassigned</option>
+                <option value="excluded_outgoing">Split: Outgoing</option>
+              </select>
+              <select id="filter-labeled" class="select-compact" aria-label="Labeled status">
+                <option value="">Label: All</option>
+                <option value="false">Unlabeled only</option>
+                <option value="true">Labeled only</option>
+              </select>
+              <select id="filter-origin" class="select-compact" aria-label="Dataset origin">
+                <option value="">Origin: All</option>
+              </select>
+              <label class="toggle-inline">
+                <input id="filter-reps-only" type="checkbox" />
+                <span>Representatives only (1 / template)</span>
+              </label>
+            </div>
+            <div class="toolbar-right">
+              <button id="btn-label-slice" class="btn btn-accent" type="button">
+                Label this slice (0) →
+              </button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table" id="sources-table">
+              <thead>
+                <tr>
+                  <th class="col-msg">Message &amp; Sender</th>
+                  <th>Category</th>
+                  <th>Template Leverage</th>
+                  <th>Prefilter</th>
+                  <th>Split</th>
+                  <th>Label</th>
+                  <th class="col-action">Action</th>
+                </tr>
+              </thead>
+              <tbody id="sources-tbody">
+                <tr>
+                  <td colspan="7" class="empty-cell">Loading dataset…</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="table-footer">
+            <div class="table-count" id="sources-range-info">Showing 0 of 0</div>
+            <div class="pagination-controls">
+              <button id="btn-sources-prev" class="btn btn-secondary btn-sm" type="button" disabled>← Prev</button>
+              <span id="sources-page-info" class="page-info">Page 1</span>
+              <button id="btn-sources-next" class="btn btn-secondary btn-sm" type="button" disabled>Next →</button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- ==================== TAB 2: GROUNDED LABELING ==================== -->
+      <section
+        id="panel-labeling"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-btn-labeling"
+        hidden
+      >
+        <!-- Queue Context Header -->
+        <div class="card queue-bar">
+          <div class="queue-nav">
+            <button id="btn-queue-back" class="btn btn-secondary btn-sm" type="button">← Explorer</button>
+            <button id="btn-queue-prev" class="btn btn-secondary btn-sm" type="button" title="Previous item (←)">← Prev</button>
+            <span id="queue-progress" class="queue-progress">0 / 0</span>
+            <button id="btn-queue-next" class="btn btn-secondary btn-sm" type="button" title="Next item (→)">Next →</button>
+            <span id="queue-slice-summary" class="slice-summary-pill">All rows</span>
+          </div>
+
+          <div class="queue-meta" id="editor-meta-pills">
+            <span id="editor-split-badge" class="badge badge-split">—</span>
+            <span id="editor-channel-badge" class="badge badge-neutral">—</span>
+            <span id="editor-category-badge" class="badge badge-neutral">—</span>
+            <span id="editor-leverage-badge" class="badge badge-leverage">Template covers 0 raw rows · 0 → SLM</span>
+          </div>
+
+          <div class="queue-prefill-ctrl">
+            <label class="toggle-inline toggle-prefill">
+              <input id="toggle-prefill" type="checkbox" />
+              <span>Analyzer Pre-highlights</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Blinded Test Split Warning (shown if user enables pre-highlights on test split) -->
+        <div id="blinded-warning-banner" class="warning-banner" hidden>
+          <strong>Blinded Test Split Warning:</strong>
+          This row belongs to the held-out <code>test</code> split. Analyzer pre-highlights are forced OFF by default to prevent evaluation bias. Disable pre-highlights to label cleanly from scratch.
+        </div>
+
+        <!-- Empty Queue Placeholder -->
+        <div id="labeling-empty-state" class="card empty-state" hidden>
+          <h3>No messages loaded in the labeling queue</h3>
+          <p>Select a slice or click any row in the Dataset Explorer to start tap-the-word grounded labeling.</p>
+          <button id="btn-empty-go-explorer" class="btn btn-primary" type="button">Open Dataset Explorer</button>
+        </div>
+
+        <!-- Active Editor Workspace -->
+        <div id="labeling-workspace" class="labeling-workspace">
+          <!-- Decision & Action Bar -->
+          <div class="card decision-bar">
+            <div class="decision-group" role="group" aria-label="Transaction decision">
+              <span class="eyebrow">DECISION</span>
+              <button class="decision-btn" data-decision="posted" type="button">
+                <kbd>1</kbd> Posted
+              </button>
+              <button class="decision-btn" data-decision="none" type="button">
+                <kbd>2</kbd> None
+              </button>
+              <button class="decision-btn" data-decision="abstain" type="button">
+                <kbd>3</kbd> Abstain
+              </button>
+            </div>
+
+            <div class="decision-actions">
+              <button id="btn-editor-delete" class="btn btn-danger-ghost btn-sm" type="button" hidden>
+                Delete Label
+              </button>
+              <button id="btn-editor-skip" class="btn btn-secondary" type="button">
+                <kbd>S</kbd> Skip
+              </button>
+              <button id="btn-editor-save" class="btn btn-primary" type="button">
+                <kbd>Enter</kbd> Save &amp; Next
+              </button>
+            </div>
+          </div>
+
+          <!-- Keyboard Shortcut Strip -->
+          <div class="shortcut-strip">
+            <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Decision</span>
+            <span><kbd>Q</kbd> Amount · <kbd>W</kbd> Direction · <kbd>E</kbd> Account · <kbd>R</kbd> Counterparty</span>
+            <span><kbd>D</kbd>/<kbd>C</kbd> Debit/Credit</span>
+            <span><kbd>X</kbd> Clear active field</span>
+            <span><kbd>←</kbd>/<kbd>→</kbd> Prev/Next</span>
+            <span><kbd>Enter</kbd> Save &amp; Next</span>
+          </div>
+
+          <!-- 2-Column Grounded Editor -->
+          <div class="editor-grid">
+            <!-- Left Column: Source Message & Token Canvas + Optional Advisory -->
+            <div class="editor-left">
+              <article class="card token-canvas-card">
+                <div class="token-canvas-header">
+                  <div>
+                    <div class="eyebrow">STEP 1 · TAP WORDS IN THE ALERT</div>
+                    <div class="source-header-line" id="editor-source-sender">Sender · Timestamp</div>
+                  </div>
+                  <div class="active-field-pill" id="active-field-pill">
+                    Editing: Amount
+                  </div>
+                </div>
+
+                <div
+                  id="token-canvas"
+                  class="token-canvas"
+                  role="group"
+                  aria-label="Clickable message tokens"
+                ></div>
+
+                <div class="token-canvas-footer">
+                  <div class="field-legend">
+                    <span class="legend-item"><span class="swatch swatch-amount"></span>Amount</span>
+                    <span class="legend-item"><span class="swatch swatch-direction"></span>Direction</span>
+                    <span class="legend-item"><span class="swatch swatch-account"></span>Account</span>
+                    <span class="legend-item"><span class="swatch swatch-counterparty"></span>Counterparty</span>
+                  </div>
+                  <button id="btn-clear-all-tokens" class="btn-link" type="button">Clear all tokens</button>
+                </div>
+              </article>
+
+              <!-- Optional Analyzer Advisory Card (shown ONLY when Pre-highlights ON) -->
+              <article id="advisory-card" class="card advisory-card" hidden>
+                <div class="card-header">
+                  <div>
+                    <div class="eyebrow">ANALYZER ADVISORY (OPTIONAL)</div>
+                    <h3 class="card-title">Deterministic Pre-fill Suggestions</h3>
+                  </div>
+                  <button id="btn-apply-prefill" class="btn btn-secondary btn-sm" type="button">
+                    Apply Pre-fill
+                  </button>
+                </div>
+                <div id="advisory-body" class="advisory-body"></div>
+              </article>
+
+              <!-- Live JSON Preview & Validation -->
+              <article class="card json-preview-card">
+                <div class="card-header">
+                  <div>
+                    <div class="eyebrow">LIVE CONTRACT PREVIEW · stillcent.alert-extractor/2</div>
+                    <h3 class="card-title">Strict Grounded Target JSON</h3>
+                  </div>
+                  <span id="validation-pill" class="validation-pill is-pending">Validating…</span>
+                </div>
+                <div id="validation-error-box" class="validation-error-box" hidden></div>
+                <pre id="json-preview" class="json-preview">{}</pre>
+              </article>
+            </div>
+
+            <!-- Right Column: 4 Field Inspector Cards + Notes -->
+            <div class="editor-right" id="field-inspector-col">
+              <!-- Field 1: Amount -->
+              <article class="card field-card is-active" data-field="amount" id="field-card-amount">
+                <div class="field-card-head">
+                  <button class="field-select-btn" data-select-field="amount" type="button">
+                    <span class="field-dot swatch-amount"></span>
+                    <span class="field-name">Amount</span>
+                    <kbd>Q</kbd>
+                  </button>
+                  <button class="btn-link btn-xs" data-clear-field="amount" type="button">Clear</button>
+                </div>
+                <div class="field-span-preview" id="span-preview-amount">Tap amount word(s) in alert</div>
+                <div class="field-inputs-row">
+                  <label class="field-input-group">
+                    <span class="input-label">Decimal Value</span>
+                    <input id="input-amount-value" class="input-text input-mono" type="text" placeholder="Auto-inferred" />
+                  </label>
+                  <label class="field-input-group field-currency-group">
+                    <span class="input-label">Currency (ISO-4217)</span>
+                    <select id="select-currency" class="select-compact"></select>
+                  </label>
+                </div>
+              </article>
+
+              <!-- Field 2: Direction -->
+              <article class="card field-card" data-field="direction" id="field-card-direction">
+                <div class="field-card-head">
+                  <button class="field-select-btn" data-select-field="direction" type="button">
+                    <span class="field-dot swatch-direction"></span>
+                    <span class="field-name">Direction</span>
+                    <kbd>W</kbd>
+                  </button>
+                  <button class="btn-link btn-xs" data-clear-field="direction" type="button">Clear</button>
+                </div>
+                <div class="field-span-preview" id="span-preview-direction">Tap direction word(s) or wallet header</div>
+                <div class="field-inputs-row">
+                  <div class="segmented segmented-full" role="group" aria-label="Direction value">
+                    <button class="seg-btn" id="btn-dir-debit" data-dir="debit" type="button">
+                      <kbd>D</kbd> Debit
+                    </button>
+                    <button class="seg-btn" id="btn-dir-credit" data-dir="credit" type="button">
+                      <kbd>C</kbd> Credit
+                    </button>
+                  </div>
+                </div>
+              </article>
+
+              <!-- Field 3: Account -->
+              <article class="card field-card" data-field="account" id="field-card-account">
+                <div class="field-card-head">
+                  <button class="field-select-btn" data-select-field="account" type="button">
+                    <span class="field-dot swatch-account"></span>
+                    <span class="field-name">Account</span>
+                    <kbd>E</kbd>
+                  </button>
+                  <div class="field-head-actions">
+                    <button id="btn-account-null" class="btn-chip-toggle" type="button">Set Null</button>
+                    <button class="btn-link btn-xs" data-clear-field="account" type="button">Clear</button>
+                  </div>
+                </div>
+                <div class="field-span-preview" id="span-preview-account">Tap account mask / VPA / app name, or Set Null</div>
+                <div class="field-inputs-row">
+                  <label class="field-input-group">
+                    <span class="input-label">Reference (auto-inferred)</span>
+                    <input id="input-account-ref" class="input-text input-mono" type="text" placeholder="Auto from span (e.g. XX1234)" />
+                  </label>
+                </div>
+              </article>
+
+              <!-- Field 4: Counterparty -->
+              <article class="card field-card" data-field="counterparty" id="field-card-counterparty">
+                <div class="field-card-head">
+                  <button class="field-select-btn" data-select-field="counterparty" type="button">
+                    <span class="field-dot swatch-counterparty"></span>
+                    <span class="field-name">Counterparty</span>
+                    <kbd>R</kbd>
+                  </button>
+                  <div class="field-head-actions">
+                    <button id="btn-counterparty-null" class="btn-chip-toggle" type="button">Set Null</button>
+                    <button class="btn-link btn-xs" data-clear-field="counterparty" type="button">Clear</button>
+                  </div>
+                </div>
+                <div class="field-span-preview" id="span-preview-counterparty">Tap merchant / person span, or Set Null</div>
+                <div class="field-inputs-row">
+                  <label class="field-input-group">
+                    <span class="input-label">Value (auto-inferred)</span>
+                    <input id="input-counterparty-val" class="input-text" type="text" placeholder="Auto from span" />
+                  </label>
+                </div>
+              </article>
+
+              <!-- Notes Card -->
+              <article class="card notes-card">
+                <label class="field-input-group">
+                  <span class="eyebrow">REVIEWER NOTES (OPTIONAL)</span>
+                  <input
+                    id="input-label-notes"
+                    class="input-text"
+                    type="text"
+                    placeholder="Edge case note, ambiguity reason…"
+                  />
+                </label>
+              </article>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: BENCHMARK COMPARISON ==================== -->
+      <section
+        id="panel-benchmarks"
+        class="tab-panel"
+        role="tabpanel"
+        aria-labelledby="tab-btn-benchmarks"
+        hidden
+      >
+        <div id="benchmarks-empty-state" class="card empty-state" hidden>
+          <h3>No benchmark runs recorded yet</h3>
+          <p>
+            Run the dual-format local GGUF harness to compare Format A (Offsets) vs Format B (Verbatim Text-Only)
+            on your held-out test split or global-alerts benchmark:
+          </p>
+          <pre class="code-snippet">stillcent-sms benchmark-run --gguf /path/to/model.gguf --source studio-test --format both</pre>
+        </div>
+
+        <div id="benchmarks-workspace">
+          <!-- Paired Format A vs Format B Comparison Chart -->
+          <article class="card chart-card bench-chart-card">
+            <div class="card-header">
+              <div>
+                <div class="eyebrow">FORMAT A (OFFSETS) VS FORMAT B (VERBATIM TEXT-ONLY)</div>
+                <h2 class="card-title">Paired Model Comparison</h2>
+              </div>
+              <div class="chart-controls">
+                <select id="bench-metric-select" class="select-compact" aria-label="Benchmark chart metric">
+                  <option value="strict_end_to_end_exact_match">Strict End-to-End Exact Match (%)</option>
+                  <option value="decision_accuracy">Decision Accuracy (%)</option>
+                  <option value="decision_macro_f1">Decision Macro F1 (%)</option>
+                  <option value="hard_negative_fpr">Hard-Negative FPR (%)</option>
+                  <option value="span_offset_error_rate">Span-Offset Error Rate (%)</option>
+                  <option value="tokens_per_sec">Throughput (tok/s)</option>
+                </select>
+                <button id="btn-bench-refresh" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+              </div>
+            </div>
+            <div class="chart-body chart-body-tall" id="chart-bench-compare"></div>
+          </article>
+
+          <!-- Sortable Leaderboard Table -->
+          <article class="card">
+            <div class="card-header">
+              <div>
+                <div class="eyebrow">4 CORE METRIC GROUPS</div>
+                <h2 class="card-title">SLM Benchmark Leaderboard</h2>
+              </div>
+              <span class="card-hint">Click any run row to inspect confusion matrix &amp; errors</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table sortable-table" id="bench-table">
+                <thead>
+                  <tr>
+                    <th data-sort="model_name">Model</th>
+                    <th data-sort="gguf_size_mb" class="num">Size MB</th>
+                    <th data-sort="grounding_format">Format</th>
+                    <th data-sort="dataset_source">Split / Source</th>
+                    <th data-sort="decision_accuracy" class="num">Dec Acc</th>
+                    <th data-sort="decision_macro_f1" class="num">Macro F1</th>
+                    <th data-sort="hard_negative_fpr" class="num">Hard-Neg FPR</th>
+                    <th data-sort="strict_end_to_end_exact_match" class="num">Strict E2E</th>
+                    <th data-sort="amount_currency_accuracy" class="num">Amt</th>
+                    <th data-sort="direction_accuracy" class="num">Dir</th>
+                    <th data-sort="account_accuracy" class="num">Acct</th>
+                    <th data-sort="counterparty_accuracy" class="num">Cpty</th>
+                    <th data-sort="span_offset_error_rate" class="num">Offset Err</th>
+                    <th data-sort="tokens_per_sec" class="num">tok/s</th>
+                    <th data-sort="ms_per_alert_mean" class="num">ms/alert</th>
+                  </tr>
+                </thead>
+                <tbody id="bench-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <!-- Selected Run Drill-Down -->
+          <div id="bench-detail-section" class="bench-detail-section" hidden>
+            <div class="bench-detail-header">
+              <div>
+                <div class="eyebrow">SELECTED RUN INSPECTOR</div>
+                <h2 class="card-title" id="bench-detail-title">Run Details</h2>
+              </div>
+              <span id="bench-detail-meta" class="badge badge-neutral"></span>
+            </div>
+
+            <div class="bench-detail-grid">
+              <article class="card">
+                <div class="card-header">
+                  <div>
+                    <div class="eyebrow">DECISION MATRIX</div>
+                    <h3 class="card-title">Confusion Matrix (Gold × Pred)</h3>
+                  </div>
+                </div>
+                <div id="bench-confusion-matrix" class="confusion-wrap"></div>
+              </article>
+
+              <article class="card">
+                <div class="card-header">
+                  <div>
+                    <div class="eyebrow">PER-FIELD &amp; CHANNEL</div>
+                    <h3 class="card-title">Field Accuracies</h3>
+                  </div>
+                </div>
+                <div id="chart-bench-fields" class="chart-body"></div>
+              </article>
+
+              <article class="card">
+                <div class="card-header">
+                  <div>
+                    <div class="eyebrow">ERROR DIAGNOSTICS</div>
+                    <h3 class="card-title">Failure Reason Breakdown</h3>
+                  </div>
+                </div>
+                <div id="chart-bench-reasons" class="chart-body"></div>
+              </article>
+            </div>
+
+            <!-- Side-by-Side Error Inspector -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <div class="eyebrow">SIDE-BY-SIDE INSPECTOR</div>
+                  <h3 class="card-title">Gold vs Predicted Mismatches</h3>
+                </div>
+                <div class="chart-controls">
+                  <select id="bench-error-type-filter" class="select-compact" aria-label="Filter by error type">
+                    <option value="">All error types</option>
+                    <option value="decision_mismatch">Decision mismatch</option>
+                    <option value="span_offset_error">Span offset error</option>
+                    <option value="field_mismatch">Field mismatch</option>
+                    <option value="malformed_output">Malformed output</option>
+                    <option value="runtime_error">Runtime error</option>
+                  </select>
+                  <span id="bench-errors-count" class="card-hint">0 errors</span>
+                </div>
+              </div>
+              <div id="bench-errors-list" class="errors-list"></div>
+              <div class="table-footer">
+                <div class="table-count" id="bench-errors-range">Showing 0 of 0</div>
+                <div class="pagination-controls">
+                  <button id="btn-errors-prev" class="btn btn-secondary btn-sm" type="button" disabled>← Prev</button>
+                  <span id="bench-errors-page" class="page-info">Page 1</span>
+                  <button id="btn-errors-next" class="btn btn-secondary btn-sm" type="button" disabled>Next →</button>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Assign Stratified Splits -->
+  <div id="modal-splits" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-splits-title">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">UNION-FIND TEMPLATE ISOLATION</div>
+          <h3 id="modal-splits-title" class="card-title">Assign Stratified Splits</h3>
+        </div>
+        <button class="modal-close" data-close-modal="modal-splits" type="button" aria-label="Close">×</button>
+      </div>
+      <form id="form-splits" class="modal-body">
+        <p class="modal-desc">
+          Groups rows by <code>template_id</code> and exact body via Union-Find so zero template or exact-body leakage occurs across Train, Val, and Test.
+        </p>
+        <div class="form-grid-3">
+          <label class="field-input-group">
+            <span class="input-label">Train Ratio</span>
+            <input id="split-train-ratio" class="input-text input-mono" type="number" step="0.05" min="0.1" max="0.9" value="0.75" required />
+          </label>
+          <label class="field-input-group">
+            <span class="input-label">Val Ratio</span>
+            <input id="split-val-ratio" class="input-text input-mono" type="number" step="0.05" min="0.0" max="0.5" value="0.10" required />
+          </label>
+          <label class="field-input-group">
+            <span class="input-label">Test Ratio</span>
+            <input id="split-test-ratio" class="input-text input-mono" type="number" step="0.05" min="0.05" max="0.5" value="0.15" required />
+          </label>
+        </div>
+        <div class="form-grid-2">
+          <label class="field-input-group">
+            <span class="input-label">Random Seed</span>
+            <input id="split-seed" class="input-text input-mono" type="number" value="42" required />
+          </label>
+          <label class="toggle-inline modal-checkbox">
+            <input id="split-reset" type="checkbox" />
+            <span>Reset existing split assignments</span>
+          </label>
+        </div>
+        <div id="splits-result-box" class="modal-result" hidden></div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" data-close-modal="modal-splits" type="button">Close</button>
+          <button id="btn-run-splits" class="btn btn-primary" type="submit">Assign Splits</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Export Colab JSONL -->
+  <div id="modal-export" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-export-title">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">PRIVATE_DATA/sms_processing/exports/</div>
+          <h3 id="modal-export-title" class="card-title">Export Colab Fine-Tuning JSONL</h3>
+        </div>
+        <button class="modal-close" data-close-modal="modal-export" type="button" aria-label="Close">×</button>
+      </div>
+      <form id="form-export" class="modal-body">
+        <p class="modal-desc">
+          Verifies zero split leakage, attaches live deterministic <code>advisory_evidence</code>, and writes <code>train.jsonl</code>, <code>val.jsonl</code>, <code>test.jsonl</code> + manifest under the git-ignored private root.
+        </p>
+        <label class="field-input-group">
+          <span class="input-label">Export Directory Name</span>
+          <input id="export-name" class="input-text input-mono" type="text" value="colab_v1" pattern="[A-Za-z0-9._-]+" required />
+        </label>
+        <div class="checkbox-row">
+          <label class="toggle-inline">
+            <input id="export-fmt-a" type="checkbox" checked />
+            <span>Format A (Offsets)</span>
+          </label>
+          <label class="toggle-inline">
+            <input id="export-fmt-b" type="checkbox" checked />
+            <span>Format B (Verbatim Text-Only)</span>
+          </label>
+          <label class="toggle-inline">
+            <input id="export-include-excluded" type="checkbox" />
+            <span>Include prefilter-excluded</span>
+          </label>
+        </div>
+        <div id="export-result-box" class="modal-result" hidden></div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" data-close-modal="modal-export" type="button">Close</button>
+          <button id="btn-run-export" class="btn btn-primary" type="submit">Export JSONL</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Shared Interactive SVG Chart Tooltip -->
+  <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden></div>
+
+  <script src="/assets/charts.js"></script>
+  <script src="/assets/app.js"></script>
+</body>
+</html>

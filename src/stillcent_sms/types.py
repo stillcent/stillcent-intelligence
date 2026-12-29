@@ -128,7 +128,7 @@ class Analysis:
     def from_dict(cls, value: dict[str, Any], *, source: str) -> Analysis:
         """Rehydrate one immutable, source-bound stored analysis.
 
-        Workbench target previews must use the analysis frozen into the corpus run;
+        Dataset Studio target previews must use the analysis frozen into the corpus run;
         regenerating it with newer analyzer code would break run reproducibility.
         """
 

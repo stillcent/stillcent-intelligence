@@ -43,7 +43,7 @@ def _host_source_hashes() -> dict[str, str]:
     return {
         name: hashlib.sha256((root / name).read_bytes()).hexdigest()
         for name in (
-            "evaluation.py", "admission.py", "prefilter.py", "processing.py",
+            "admission.py", "prefilter.py", "processing.py",
             "extractor.py", "analyzer.py", "account_resolution.py", "currency.py",
             "structural_text.py", "profiles.py", "types.py", "feedback.py", "corpus/grouping.py",
         )
