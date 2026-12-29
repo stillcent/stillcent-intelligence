@@ -31,7 +31,6 @@ GRANDFATHERED_PATHS = frozenset({"DATA/extraction_ds.jsonl"})
 VERSIONED_PUBLIC_ARTIFACT_PATHS = frozenset(
     {
         "configs/sms_processing/evaluations/global-alerts-v1.json",
-        "configs/sms_processing/evaluations/model-quality.json",
         "configs/sms_processing/profiles/account-resolution.json",
         "configs/sms_processing/profiles/app-catalog.json",
         "configs/sms_processing/profiles/archive-india-inr.json",

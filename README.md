@@ -9,8 +9,8 @@
 `stillcent-intelligence` is the canonical owner of StillCent's
 platform-neutral financial alert processing contracts (`stillcent.alert-pipeline/2`),
 deterministic Python reference pipeline, native asset synchronization,
-evaluation harness, and local encrypted annotation workbench. Native mobile
-implementations live in
+local SQLite Dataset Studio, and dual-format SLM benchmark harness. Native
+mobile implementations live in
 [stillcent-android](https://github.com/stillcent/stillcent-android)
 and [stillcent-ios](https://github.com/stillcent/stillcent-ios).
 
@@ -57,12 +57,12 @@ configs/sms_processing/
   grammars/               GBNF grammar for direct JSON decoding
   profiles/               App catalog (69 apps), 33 currencies, analyzer, validation, account, persistence & reason profiles
   schemas/                JSON Schemas for pipeline, extractor, trace, feedback, label, review
-  evaluations/            Model-quality evaluation cohort, lane manifest & global-alerts-v1.json
-src/stillcent_sms/        Python reference pipeline, corpus builder, evaluators, workbench
+  evaluations/            Versioned synthetic global-alerts-v1.json evaluation corpus
+src/stillcent_sms/        Python reference pipeline, corpus builder, Dataset Studio & dual-format benchmark
 scripts/                  CLI entry points, native asset sync, repo safety & WSL setup
-tests/                    Contract, prefilter, analyzer, pipeline, eval, workbench & guard suites
+tests/                    Contract, prefilter, analyzer, pipeline mechanics, studio, benchmark & guard suites
 DATA/                     Grandfathered 203-row regression fixture
-docs/                     Architecture, evaluation, workbench & WSL setup guides
+docs/                     Architecture, Dataset Studio, benchmark & WSL setup guides
 ```
 
 Local and generated paths are ignored by Git and enforced by
@@ -70,7 +70,7 @@ Local and generated paths are ignored by Git and enforced by
 
 | Ignored path | Contents |
 |---|---|
-| `PRIVATE_DATA/` | Raw-derived corpus runs, SQLCipher workbench, backups, exports, local eval reports |
+| `PRIVATE_DATA/` | Raw-derived corpus runs, Dataset Studio SQLite DB, Colab exports, local benchmark reports |
 | `MODELS/` | Local `.gguf` and Hugging Face model assets |
 | `RESULTS/` | Local benchmark and evaluation outputs |
 | `TRAINING_ARTIFACTS/` | Future model-agnostic fine-tuning checkpoints and exports |
@@ -115,23 +115,24 @@ ignored `PRIVATE_DATA/sms_processing/`.
 |---|---|---|
 | `prefilter [--text "<sms>"]` | Run `alert-prefilter/2` on a string or stdin | [Architecture](docs/ARCHITECTURE.md) |
 | `sync-native-assets [--manifest-only] [--check]` | Manifest build/verify wrapper | [Architecture](docs/ARCHITECTURE.md) |
-| `build-corpus [--config <path>]` | Build or reuse the canonical corpus run | [Workbench](docs/WORKBENCH.md) |
-| `init-workbench` | Import `CURRENT.json` manifest into encrypted `workbench-v2.sqlite3` | [Workbench](docs/WORKBENCH.md) |
-| `serve-workbench [--port 8765]` | Serve the token-authenticated loopback UI (`127.0.0.1` only) | [Workbench](docs/WORKBENCH.md) |
-| `backup-workbench` | Create and verify an encrypted SQLCipher backup + manifest | [Workbench](docs/WORKBENCH.md) |
-| `export-workbench --selection-manifest <path> --consent-local-encrypted-export` | Export explicitly selected revisions as AES-256-GCM ciphertext | [Workbench](docs/WORKBENCH.md) |
-| `import-native-trace --bundle <path> [--key-id native-trace-import-v1]` | Import an encrypted Android/iOS trace bundle (rejects blind pools) | [Workbench](docs/WORKBENCH.md) |
-| `evaluate-extractor --gguf <path> --suite <suite> --output-dir <dir>` | Evaluate local GGUF via `llama-cpp-python` (`android_target_gguf`) | [Evaluation](docs/EVALUATION.md) |
-| `evaluate-apple-fm --output-dir <dir> [--suite <suite>]` | Evaluate Apple Foundation Models on macOS (`apple_fm_python`) | [Evaluation](docs/EVALUATION.md) |
+| `build-corpus [--config <path>]` | Build or reuse the canonical corpus run | [Architecture](docs/ARCHITECTURE.md) |
+| `studio-ingest [--sms-json <path>] [--include-global-alerts]` | Ingest local SMS archive and/or `global-alerts-v1.json` into Dataset Studio SQLite | [Dataset Studio](docs/DATASET_STUDIO.md) |
+| `studio-generate-synthetic [--count 600] [--seed 42] [--ingest]` | Generate multi-channel synthetic alerts with exact spans | [Dataset Studio](docs/DATASET_STUDIO.md) |
+| `studio-split [--train 0.75 --val 0.10 --test 0.15] [--reset]` | Assign template-disjoint stratified `train`/`val`/`test` splits | [Dataset Studio](docs/DATASET_STUDIO.md) |
+| `studio-serve [--port 8765]` | Serve the local loopback Dataset Studio UI (`127.0.0.1` only) | [Dataset Studio](docs/DATASET_STUDIO.md) |
+| `studio-export --output-dir <dir> [--format a\|b\|both]` | Export leakage-verified Google Colab JSONL (`train`/`val`/`test`) | [Dataset Studio](docs/DATASET_STUDIO.md) |
+| `studio-stats` | Print aggregate Dataset Studio counts and split isolation status | [Dataset Studio](docs/DATASET_STUDIO.md) |
+| `benchmark-run --gguf <path> [--source studio-test\|global-alerts\|jsonl] [--format format_a\|format_b\|both]` | Run dual-format (Format A vs. Format B) local GGUF benchmark | [Benchmark](docs/BENCHMARK.md) |
+| `benchmark-compare` | Print aggregate comparison table across saved benchmark runs | [Benchmark](docs/BENCHMARK.md) |
 
-## Future fine-tuning direction
+## Fine-tuning and benchmarking direction
 
-Future model-agnostic fine-tuning will build directly on the SQLCipher workbench
-corpus using committed `CanonicalLabelV2` labels projected to
-`stillcent.alert-extractor/2` targets via `project_extractor_target(...)`,
-preserving strict template-component-disjoint pool isolation.
+Dataset Studio exports leakage-verified, template-disjoint `train.jsonl`,
+`val.jsonl`, and `test.jsonl` bundles containing both Format A (offsets) and
+Format B (verbatim text-only) targets for model-agnostic Google Colab QLoRA
+fine-tuning, evaluated head-to-head via `benchmark-run`.
 
-## Privacy and evaluation rules
+## Privacy and benchmark rules
 
 - Real personal SMS, senders, account identifiers, private per-row outputs, and
   model weights must stay local and ignored—never commit, print, log, or upload
@@ -143,9 +144,9 @@ preserving strict template-component-disjoint pool isolation.
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) — unified `alert-pipeline/2` stages, contracts, reconciliation, asset sync, status vocabulary, and planned fine-tuning
-- [Evaluation guide](docs/EVALUATION.md) — GGUF, Apple FM, and stateful evaluation lanes, cohorts, and metrics
-- [Workbench guide](docs/WORKBENCH.md) — canonical corpus builder, SQLCipher storage, loopback review UI, and encrypted exports
+- [Architecture](docs/ARCHITECTURE.md) — unified `alert-pipeline/2` stages, contracts, reconciliation, asset sync, status vocabulary, and fine-tuning architecture
+- [Dataset Studio guide](docs/DATASET_STUDIO.md) — plain SQLite Dataset Studio, 27-category collapse, visualization dashboard, Tap-the-Word labeling, synthetic generator, splits, and Colab export
+- [Benchmark guide](docs/BENCHMARK.md) — dual-format Format A vs. Format B GGUF harness, 4 metric groups, and candidate SLM slate
 - [WSL and local setup](docs/WSL_AND_LOCAL_SETUP.md) — WSL Ubuntu `.venv`, native WSL2 `ext4` CUDA setup, CI parity, macOS Apple FM, and local archive utilities
 - [Repository & agent instructions](AGENTS.md) — canonical rules for humans and coding agents
 - [Contributing guide](CONTRIBUTING.md) — branch, testing, contract-sync, and PR workflow

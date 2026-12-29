@@ -9,9 +9,9 @@ schemas and profiles in `configs/sms_processing/`, and golden vectors in
 
 ### Lightweight CI-parity checks
 
-Pure-Python contracts, prefilter logic, analyzer, corpus, evaluation, workbench,
-and static checks require only Python 3.11 and `requirements-ci.txt` (or the
-local WSL environment documented in
+Pure-Python contracts, prefilter logic, analyzer, corpus, Dataset Studio,
+benchmark harness, and static checks require only Python 3.11 and
+`requirements-ci.txt` (or the local WSL environment documented in
 [docs/WSL_AND_LOCAL_SETUP.md](docs/WSL_AND_LOCAL_SETUP.md)):
 
 ```bash
@@ -57,13 +57,14 @@ bootstrapped by `scripts/setup_wsl.sh`. See
   notes, or per-row evaluation results in commits, tests, docs, issues, or PRs.
 - All unit tests, fixtures, and documentation examples must use 100% synthetic
   invented data.
-- Run the local workbench strictly through
-  `python scripts/run_sms_processing.py serve-workbench`, which binds only to
-  `127.0.0.1` with per-process token auth and SQLCipher storage
-  (`workbench-v2.sqlite3`). Never tunnel or screen-share private rows.
-- Verify workbench HTTP endpoints, security headers, and static UI asset
+- Run Dataset Studio strictly through
+  `python scripts/run_sms_processing.py studio-serve`, which binds only to
+  `127.0.0.1` with same-`Origin` mutation guards, strict CSP (`default-src 'self'`),
+  and plain local SQLite storage (`PRIVATE_DATA/sms_processing/studio/dataset_studio.sqlite3`
+  with `0700`/`0600` permissions). Never tunnel or screen-share private rows.
+- Verify Dataset Studio HTTP endpoints, security headers, and static UI asset
   contracts via
-  [tests/sms_processing/test_workbench_web.py](tests/sms_processing/test_workbench_web.py).
+  [tests/sms_processing/test_studio_web.py](tests/sms_processing/test_studio_web.py).
 
 ## Pull requests
 

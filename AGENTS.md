@@ -11,8 +11,8 @@ schemas, tests, scripts, workflows, or documentation.
    `tests/sms_processing/golden/` are the authoritative specification. Prose
    must follow executable code and schemas.
 2. `stillcent-intelligence` owns the shared SMS processing contracts,
-   Python reference pipeline, corpus builder, encrypted annotation workbench,
-   and Python evaluators.
+   Python reference pipeline, corpus builder, plain local SQLite Dataset
+   Studio, and dual-format SLM benchmark harness.
 3. Do not modify sibling repositories (`stillcent-android` or
    `stillcent-ios`) during intelligence-scoped tasks; inspect them
    read-only if verifying contract alignment and propagate changes explicitly
@@ -31,9 +31,8 @@ schemas, tests, scripts, workflows, or documentation.
   `scripts/activate_wsl.sh`, `scripts/fetch_models.sh`)
   require a native WSL2 `ext4` checkout and intentionally fail closed under
   `/mnt/*`, containers, WSL1, or non-Linux hosts.
-- Live Apple Foundation Models inference (`evaluate-apple-fm`) runs only on
-  compatible macOS Apple Silicon hosts (`apple-fm-sdk`); non-macOS hosts run
-  fake-provider unit tests only.
+- Live GGUF benchmarking (`benchmark-run`) runs locally via `llama-cpp-python`;
+  pure-Python unit tests exercise the dual-format harness with fake models.
 - Enforce Unix `LF` line endings across all text files and shell scripts
   (`.editorconfig` and `.gitattributes`). When editing from Windows, run
   `git add --renormalize .` before committing.
@@ -64,19 +63,18 @@ Mandatory rules at all times:
 5. `DATA/extraction_ds.jsonl` is a grandfathered 203-row regression fixture
    only. Never train on it, weaken safety rules around it, or cite it as a
    fresh test or production claim.
-6. Local corpus, workbench, and evaluation tools never authorize publishing
+6. Local corpus, Dataset Studio, and benchmark tools never authorize publishing
    datasets, model weights, or app builds.
 
 ## Engineering and fine-tuning rules
 
-- Keep pipeline, evaluation, and future fine-tuning logic strictly
+- Keep pipeline, benchmark, and fine-tuning logic strictly
   model-agnostic: model IDs, chat templates, quantization, and runtime limits
   belong in configuration rather than model-specific code paths.
-- Future fine-tuning pipelines must consume committed (`submitted` or
-  `adjudicated`) `CanonicalLabelV2` labels from the SQLCipher workbench via
-  `project_extractor_target(...)` (excluding `uncertain=True` and
-  `invalid_outgoing`), strictly preserving template-component-disjoint pool
-  isolation.
+- Fine-tuning exports must consume validated `stillcent.alert-extractor/2`
+  labels from Dataset Studio (`studio-export`), strictly preserving
+  template-disjoint and exact-body-disjoint split isolation (`train`/`val`/`test`)
+  verified by `verify_split_isolation(...)`.
 - Never weaken repository safety guards (`scripts/check_repo_safety.py`),
   schema validation, Unicode-scalar grounding checks, 64-bit integer money
   bounds, or deterministic persistence/privacy gates.

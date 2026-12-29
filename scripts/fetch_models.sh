@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download GGUFs for the historical general slate; see docs/EVALUATION.md.
+# Download GGUFs for the candidate SLM benchmark slate; see docs/BENCHMARK.md.
 # Per user direction we now sweep multiple quantizations per model so each
 # candidate's quality/size tradeoff curve can be measured directly. Bonsai is
 # excluded — Bonsai is published only at Q1_0 and the run currently fails for

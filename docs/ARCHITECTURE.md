@@ -122,8 +122,8 @@ immutable SMS substring. By default (`strict_span_coordinates: false`, matching
 matching—accepting exact coordinate matches on the fast path or resolving the
 nearest verbatim substring occurrence in the source when model-reported offsets
 are shifted, negative, or out of bounds—while enabling
-`strict_span_coordinates: true` (as well as ground-truth `CanonicalLabelV2`
-annotation/workbench validation) enforces exact scalar coordinates:
+`strict_span_coordinates: true` (as well as ground-truth Dataset Studio
+labeling and `CanonicalLabelV2` validation) enforces exact scalar coordinates:
 
 - **Money**: `parse_money` uses isolated 64-digit `Decimal` precision to
   validate against `ISO_MINOR_UNITS` (`currency.json`) and signed 64-bit integer
@@ -195,25 +195,27 @@ copies or verifies Android assets, iOS assets, and `prefilter-vectors.json`.
 - **Unverified**: A runtime lane (for example physical Android/iOS device or
   live macOS Apple Silicon `apple-fm-sdk`) was not executed in the current run.
 
-## Future model-agnostic fine-tuning architecture (Planned)
+## Model-agnostic fine-tuning & benchmarking architecture
 
-Any future fine-tuning pipeline will be built cleanly as a model-agnostic module
-consuming committed annotations from the local encrypted workbench:
+Fine-tuning datasets are curated and exported cleanly from the local plain
+SQLite Dataset Studio (`src/stillcent_sms/studio/`):
 
-1. **Source truth**: Human annotations stored under `stillcent.canonical-label/2`
-   (`CanonicalLabelV2` in `src/stillcent_sms/labels.py`, schema
-   `configs/sms_processing/schemas/canonical-label.schema.json`).
-2. **Strict target projection**: Only `submitted` or `adjudicated` labels with
-   `uncertain == False` and `operational_class != invalid_outgoing` pass
-   `project_extractor_target(label, source)` (validated by
-   `validate_canonical_label_v2`), producing clean
-   `stillcent.alert-extractor/2` JSON training targets without consulting
-   analyzer candidates.
-3. **Pool isolation**: Training and checkpoint selection consume
-   `annotation_training` and `annotation_development` pools only, preserving
-   strict template-component separation from `protected_test`,
-   `later_time_holdout`, `legacy_review`, and `regression_only`
-   (`DATA/extraction_ds.jsonl`).
-4. **Model-agnostic training**: Chat templates, tokenizers, LoRA/QLoRA
-   hyperparameters, and GGUF export/quantization targets live in declarative
-   config and evaluate through `evaluate-extractor` / `evaluate-apple-fm`.
+1. **Source truth**: Human Tap-the-Word labels, imported `global-alerts-v1.json`
+   gold vectors, and programmatically grounded multi-channel synthetic alerts
+   are stored in `PRIVATE_DATA/sms_processing/studio/dataset_studio.sqlite3`
+   and validated strictly against `stillcent.alert-extractor/2`
+   (`parse_and_normalize_extraction(..., strict_span_coordinates=True)`).
+2. **Dual-format Colab export**: `studio-export` attaches real
+   `DeterministicSmsAnalyzer(ANALYSIS_CONTRACT_V3)` `advisory_evidence` via
+   `build_extractor_input(...)` and exports both Format A (Unicode-scalar
+   offsets) and Format B (verbatim text-only evidence) targets in
+   `train.jsonl`, `val.jsonl`, and `test.jsonl`.
+3. **Strict split isolation**: `assign_stratified_splits` runs Union-Find over
+   both `template_id` and `canonical_exact_body` so zero templates or exact
+   message bodies leak across `train`, `val`, and `test` (verified by
+   `verify_split_isolation(...)`).
+4. **Model-agnostic training & benchmarking**: Chat templates, tokenizers,
+   LoRA/QLoRA hyperparameters, and GGUF quantization targets live in
+   configuration and are benchmarked head-to-head on Format A vs. Format B
+   through `benchmark-run` and `benchmark-compare` (see
+   [docs/BENCHMARK.md](BENCHMARK.md)).
