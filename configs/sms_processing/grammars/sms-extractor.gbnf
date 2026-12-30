@@ -1,4 +1,4 @@
-root ::= ws (none | abstain | posted) ws
+root ::= ws (none | abstain | posted)
 none ::= "{" ws "\"decision\"" ws ":" ws "\"none\"" ws "}"
 abstain ::= "{" ws "\"decision\"" ws ":" ws "\"abstain\"" ws "}"
 posted ::= "{" ws "\"decision\"" ws ":" ws "\"posted\"" ws "," ws "\"amount\"" ws ":" ws amount ws "," ws "\"direction\"" ws ":" ws direction ws "," ws "\"account\"" ws ":" ws (account | "null") ws "," ws "\"counterparty\"" ws ":" ws (counterparty | "null") ws "}"

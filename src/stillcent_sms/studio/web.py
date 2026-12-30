@@ -15,6 +15,12 @@ from ..currency import ISO_MINOR_UNITS
 from ..provenance import PrivateArtifactError, require_private_output
 from .categorizer import CATEGORY_SPECS
 from .ingest import assign_stratified_splits, export_colab_jsonl
+from .slm_runtime import (
+    SlmBusyError,
+    SlmNotLoadedError,
+    SlmRuntimeError,
+    StudioSlmRuntime,
+)
 from .store import StudioStore
 from .tokenizer import (
     build_and_validate_target,
@@ -40,12 +46,16 @@ class StudioWebServer:
         *,
         host: str = "127.0.0.1",
         port: int = 8765,
+        slm_runtime: StudioSlmRuntime | None = None,
     ) -> None:
         if host != "127.0.0.1":
             raise ValueError("Dataset Studio server may bind only to 127.0.0.1")
         self.store = store
         self.repo_root = Path(repo_root).resolve()
         self.host = host
+        self.slm_runtime = (
+            slm_runtime if slm_runtime is not None else StudioSlmRuntime(self.repo_root)
+        )
         self._server = ThreadingHTTPServer((host, port), self._handler_type())
         self.port = int(self._server.server_address[1])
 
@@ -57,15 +67,18 @@ class StudioWebServer:
         self._server.serve_forever()
 
     def shutdown(self) -> None:
+        self.slm_runtime.stop_job()
         self._server.shutdown()
         self._server.server_close()
 
     def close(self) -> None:
+        self.slm_runtime.stop_job()
         self._server.server_close()
 
     def _handler_type(self) -> type[BaseHTTPRequestHandler]:
         store = self.store
         repo_root = self.repo_root
+        slm_runtime = self.slm_runtime
 
         class Handler(BaseHTTPRequestHandler):
             server_version = "StillCentDatasetStudio"
@@ -184,6 +197,14 @@ class StudioWebServer:
                         self._send_json(HTTPStatus.OK, {"runs": store.list_benchmark_runs()})
                         return
 
+                    if path == "/api/slm/status":
+                        self._send_json(HTTPStatus.OK, slm_runtime.full_status())
+                        return
+
+                    if path == "/api/slm/job":
+                        self._send_json(HTTPStatus.OK, slm_runtime.get_job())
+                        return
+
                     bench_errors_run_id = _match_benchmark_subpath(path, "errors")
                     if bench_errors_run_id is not None:
                         if store.get_benchmark_run(bench_errors_run_id) is None:
@@ -215,7 +236,16 @@ class StudioWebServer:
                         return
 
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "endpoint not found"})
-                except (PrivateArtifactError, KeyError, TypeError, ValueError) as exc:
+                except SlmBusyError as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                except (
+                    SlmNotLoadedError,
+                    SlmRuntimeError,
+                    PrivateArtifactError,
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                ) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 except Exception:
                     self._send_json(
@@ -320,8 +350,138 @@ class StudioWebServer:
                         self._send_json(HTTPStatus.OK, manifest)
                         return
 
+                    if path == "/api/slm/load":
+                        payload = self._read_json(allow_empty=False)
+                        gguf = payload.get("gguf")
+                        if not isinstance(gguf, str) or not gguf.strip():
+                            raise ValueError("gguf is required")
+                        n_ctx = (
+                            int(payload["n_ctx"])
+                            if payload.get("n_ctx") is not None
+                            else 4096
+                        )
+                        n_gpu_layers = (
+                            int(payload["n_gpu_layers"])
+                            if payload.get("n_gpu_layers") is not None
+                            else -1
+                        )
+                        seed = int(payload["seed"]) if payload.get("seed") is not None else 0
+                        runtime_status = slm_runtime.load(
+                            gguf,
+                            n_ctx=n_ctx,
+                            n_gpu_layers=n_gpu_layers,
+                            seed=seed,
+                        )
+                        self._send_json(HTTPStatus.OK, {"runtime": runtime_status})
+                        return
+
+                    if path == "/api/slm/unload":
+                        self._read_json(allow_empty=True)
+                        runtime_status = slm_runtime.unload()
+                        self._send_json(HTTPStatus.OK, {"runtime": runtime_status})
+                        return
+
+                    if path == "/api/slm/run-sample":
+                        payload = self._read_json(allow_empty=False)
+                        source_id = payload.get("source_id")
+                        if not isinstance(source_id, str) or not source_id.strip():
+                            raise ValueError("source_id is required")
+                        source = store.get_source(source_id)
+                        if source is None:
+                            self._send_json(HTTPStatus.NOT_FOUND, {"error": "source not found"})
+                            return
+                        fmt = payload.get("format", "both")
+                        grammar_enabled = bool(payload.get("grammar_enabled", True))
+                        system_prompt = payload.get("system_prompt")
+                        max_tokens = (
+                            int(payload["max_tokens"])
+                            if payload.get("max_tokens") is not None
+                            else 512
+                        )
+                        result = slm_runtime.run_sample(
+                            source,
+                            fmt=fmt,
+                            grammar_enabled=grammar_enabled,
+                            system_prompt=system_prompt,
+                            max_tokens=max_tokens,
+                        )
+                        self._send_json(HTTPStatus.OK, result)
+                        return
+
+                    if path == "/api/slm/run-slice":
+                        payload = self._read_json(allow_empty=True)
+                        raw_filters = payload.get("filters")
+                        if raw_filters is not None and not isinstance(raw_filters, dict):
+                            raise ValueError("filters must be an object")
+                        raw_limit = payload.get("limit")
+                        limit = (
+                            int(raw_limit)
+                            if raw_limit is not None and raw_limit != ""
+                            else None
+                        )
+                        fmt = payload.get("format", "format_a_offsets")
+                        grammar_enabled = bool(payload.get("grammar_enabled", True))
+                        system_prompt = payload.get("system_prompt")
+                        max_tokens = (
+                            int(payload["max_tokens"])
+                            if payload.get("max_tokens") is not None
+                            else 512
+                        )
+                        job = slm_runtime.start_slice_job(
+                            store,
+                            filters=raw_filters,
+                            limit=limit,
+                            fmt=fmt,
+                            grammar_enabled=grammar_enabled,
+                            system_prompt=system_prompt,
+                            max_tokens=max_tokens,
+                        )
+                        self._send_json(HTTPStatus.ACCEPTED, job)
+                        return
+
+                    if path == "/api/slm/run-benchmark":
+                        payload = self._read_json(allow_empty=True)
+                        fmt = payload.get("format", "both")
+                        grammar_enabled = bool(payload.get("grammar_enabled", True))
+                        system_prompt = payload.get("system_prompt")
+                        max_tokens = (
+                            int(payload["max_tokens"])
+                            if payload.get("max_tokens") is not None
+                            else 512
+                        )
+                        job = slm_runtime.start_benchmark_job(
+                            store,
+                            fmt=fmt,
+                            grammar_enabled=grammar_enabled,
+                            system_prompt=system_prompt,
+                            max_tokens=max_tokens,
+                        )
+                        self._send_json(HTTPStatus.ACCEPTED, job)
+                        return
+
+                    if path == "/api/slm/job/stop":
+                        self._read_json(allow_empty=True)
+                        summary = slm_runtime.stop_job()
+                        self._send_json(HTTPStatus.OK, summary)
+                        return
+
+                    if path == "/api/slm/job/save":
+                        self._read_json(allow_empty=True)
+                        saved = slm_runtime.save_job_to_benchmarks(store)
+                        self._send_json(HTTPStatus.OK, saved)
+                        return
+
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "endpoint not found"})
-                except (PrivateArtifactError, KeyError, TypeError, ValueError) as exc:
+                except SlmBusyError as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                except (
+                    SlmNotLoadedError,
+                    SlmRuntimeError,
+                    PrivateArtifactError,
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                ) as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 except Exception:
                     self._send_json(

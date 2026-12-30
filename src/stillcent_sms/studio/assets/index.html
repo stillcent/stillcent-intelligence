@@ -72,6 +72,96 @@
       </div>
     </header>
 
+    <!-- Persistent Local SLM Model Bar (visible across all 3 tabs) -->
+    <section class="model-bar-shell" aria-label="Local SLM Runtime Controls">
+      <div class="model-bar">
+        <div class="model-bar-group model-bar-model">
+          <span class="eyebrow model-bar-eyebrow">LOCAL SLM</span>
+          <select id="slm-model-select" class="select-compact slm-model-select" aria-label="Select local GGUF model">
+            <option value="">Scanning MODELS/…</option>
+          </select>
+          <button id="btn-slm-load" class="btn btn-primary btn-sm" type="button" disabled>
+            Load
+          </button>
+          <button id="btn-slm-unload" class="btn btn-secondary btn-sm" type="button" hidden>
+            Unload
+          </button>
+          <span id="slm-status-pill" class="slm-status-pill is-idle" title="No model loaded">Idle</span>
+        </div>
+
+        <div class="model-bar-group model-bar-options">
+          <div class="segmented slm-format-seg" role="group" aria-label="SLM wire format">
+            <button class="seg-btn is-active" data-slm-format="format_a_offsets" type="button">
+              Format A (Offsets)
+            </button>
+            <button class="seg-btn" data-slm-format="format_b_text_only" type="button">
+              Format B (Text-Only)
+            </button>
+            <button class="seg-btn" data-slm-format="both" type="button">
+              Both (A vs B)
+            </button>
+          </div>
+
+          <label class="toggle-inline slm-grammar-toggle" title="Constrained JSON decoding via GBNF grammar">
+            <input id="slm-grammar-toggle" type="checkbox" checked />
+            <span>GBNF</span>
+            <span id="slm-grammar-state" class="slm-grammar-pill is-on">ON</span>
+          </label>
+
+          <button
+            id="btn-slm-prompt-toggle"
+            class="btn btn-secondary btn-sm slm-prompt-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="slm-prompt-drawer"
+          >
+            <span>Prompt</span>
+            <span id="slm-prompt-custom-dot" class="prompt-custom-dot" hidden aria-label="Custom prompt active"></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Collapsible Live System Prompt Editor Drawer -->
+      <div id="slm-prompt-drawer" class="slm-prompt-drawer" hidden>
+        <div class="slm-prompt-drawer-head">
+          <div class="slm-prompt-head-left">
+            <span class="eyebrow">LIVE SYSTEM PROMPT EDITOR</span>
+            <div id="slm-prompt-format-tabs" class="segmented" role="group" aria-label="Prompt format selector">
+              <button class="seg-btn is-active" data-prompt-fmt="format_a_offsets" type="button">
+                Format A (Offsets)
+              </button>
+              <button class="seg-btn" data-prompt-fmt="format_b_text_only" type="button">
+                Format B (Text-Only)
+              </button>
+            </div>
+            <span id="slm-prompt-status-badge" class="badge badge-neutral">Default prompt</span>
+          </div>
+          <div class="slm-prompt-head-right">
+            <button id="btn-slm-prompt-reset" class="btn btn-secondary btn-sm" type="button" disabled>
+              Reset to Default
+            </button>
+            <button id="btn-slm-prompt-close" class="btn btn-secondary btn-sm" type="button">
+              Done
+            </button>
+          </div>
+        </div>
+        <textarea
+          id="slm-prompt-textarea"
+          class="slm-prompt-textarea"
+          rows="7"
+          spellcheck="false"
+          aria-label="System prompt override"
+          placeholder="Loading default system prompt…"
+        ></textarea>
+        <div class="slm-prompt-drawer-foot">
+          <span class="card-hint">
+            Applied to Level 1 X-Ray, Level 2 Slice runs, and Level 3 Official Benchmarks only when modified from default.
+          </span>
+          <span id="slm-prompt-char-count" class="card-hint">0 chars</span>
+        </div>
+      </div>
+    </section>
+
     <!-- Global Toast Notification -->
     <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden></div>
 
@@ -239,6 +329,99 @@
             </div>
           </div>
 
+          <!-- Level 2: Contextual Slice SLM Action Bar -->
+          <div class="slice-slm-bar" id="slice-slm-bar">
+            <div class="slice-slm-info">
+              <span class="eyebrow">LEVEL 2 · SLICE SLM RUN</span>
+              <span id="slice-slm-eligible-badge" class="badge badge-posted">0 eligible (reaches SLM)</span>
+              <span id="slice-slm-skipped-badge" class="badge badge-exclude">0 prefilter-excluded skipped</span>
+            </div>
+            <div class="slice-slm-controls">
+              <div class="segmented" role="group" aria-label="Slice run row limit">
+                <button class="seg-btn is-active" data-slice-limit="20" type="button">20</button>
+                <button class="seg-btn" data-slice-limit="50" type="button">50</button>
+                <button class="seg-btn" data-slice-limit="" type="button">All</button>
+              </div>
+              <button
+                id="btn-run-slm-slice"
+                class="btn btn-accent btn-sm"
+                type="button"
+                disabled
+                title="Load a GGUF model in the Model Bar first"
+              >
+                Run SLM on Slice
+              </button>
+            </div>
+          </div>
+
+          <!-- Level 2: Live Progress Drawer -->
+          <div id="slm-slice-drawer" class="slm-job-drawer" hidden>
+            <div class="slm-job-drawer-head">
+              <div class="slm-job-head-left">
+                <span id="slm-slice-status-pill" class="slm-status-pill is-running">Running…</span>
+                <strong id="slm-slice-title">Slice SLM Run</strong>
+                <span id="slm-slice-meta" class="card-hint"></span>
+              </div>
+              <div class="slm-job-head-actions">
+                <button id="btn-slm-job-stop" class="btn btn-danger-ghost btn-sm" type="button" hidden>
+                  Stop
+                </button>
+                <button id="btn-slm-job-save" class="btn btn-primary btn-sm" type="button" hidden>
+                  Save to Benchmarks
+                </button>
+                <span id="slm-job-saved-badge" class="badge badge-posted" hidden>Saved to Benchmarks</span>
+                <button id="btn-slm-drawer-close" class="btn btn-secondary btn-sm" type="button" hidden>
+                  Hide
+                </button>
+              </div>
+            </div>
+
+            <div class="slm-progress-track">
+              <div id="slm-slice-progress-fill" class="slm-progress-fill"></div>
+            </div>
+
+            <div class="slm-job-counters" id="slm-slice-counters">
+              <div class="slm-counter-item">
+                <span class="slm-counter-label">Progress</span>
+                <span class="slm-counter-val" id="slm-cnt-progress">0 / 0</span>
+              </div>
+              <div class="slm-counter-item">
+                <span class="slm-counter-label">Avg Latency</span>
+                <span class="slm-counter-val" id="slm-cnt-avg-ms">—</span>
+              </div>
+              <div class="slm-counter-item">
+                <span class="slm-counter-label">Throughput</span>
+                <span class="slm-counter-val" id="slm-cnt-toks">—</span>
+              </div>
+              <div class="slm-counter-item is-ok">
+                <span class="slm-counter-label">Exact</span>
+                <span class="slm-counter-val" id="slm-cnt-exact">0</span>
+              </div>
+              <div class="slm-counter-item is-warn">
+                <span class="slm-counter-label">Mismatch</span>
+                <span class="slm-counter-val" id="slm-cnt-mismatch">0</span>
+              </div>
+              <div class="slm-counter-item is-danger">
+                <span class="slm-counter-label">Malformed</span>
+                <span class="slm-counter-val" id="slm-cnt-malformed">0</span>
+              </div>
+              <div class="slm-counter-item">
+                <span class="slm-counter-label">Unlabeled</span>
+                <span class="slm-counter-val" id="slm-cnt-unlabeled">0</span>
+              </div>
+            </div>
+
+            <div id="slm-slice-error-box" class="validation-error-box" hidden></div>
+
+            <div class="slm-feed-wrap">
+              <div class="slm-feed-head">
+                <span class="eyebrow">COMPLETED ROWS FEED</span>
+                <span class="card-hint">Click any row to open full X-Ray details</span>
+              </div>
+              <div id="slm-slice-feed" class="slm-feed-list"></div>
+            </div>
+          </div>
+
           <div class="table-wrap">
             <table class="data-table" id="sources-table">
               <thead>
@@ -294,6 +477,9 @@
             <span id="editor-channel-badge" class="badge badge-neutral">—</span>
             <span id="editor-category-badge" class="badge badge-neutral">—</span>
             <span id="editor-leverage-badge" class="badge badge-leverage">Template covers 0 raw rows · 0 → SLM</span>
+            <span id="editor-prefilter-badge" class="badge badge-abstain" hidden>
+              Filtered before SLM — prefilter excluded
+            </span>
           </div>
 
           <div class="queue-prefill-ctrl">
@@ -335,6 +521,15 @@
             </div>
 
             <div class="decision-actions">
+              <button
+                id="btn-run-slm-sample"
+                class="btn btn-accent"
+                type="button"
+                disabled
+                title="Load a GGUF model in the Model Bar first"
+              >
+                Run SLM
+              </button>
               <button id="btn-editor-delete" class="btn btn-danger-ghost btn-sm" type="button" hidden>
                 Delete Label
               </button>
@@ -388,6 +583,24 @@
                   </div>
                   <button id="btn-clear-all-tokens" class="btn-link" type="button">Clear all tokens</button>
                 </div>
+              </article>
+
+              <!-- Level 1: Single-Sample SLM X-Ray Card -->
+              <article id="slm-xray-card" class="card slm-xray-card" hidden>
+                <div class="card-header">
+                  <div>
+                    <div class="eyebrow">LEVEL 1 · SINGLE-SAMPLE SLM X-RAY</div>
+                    <h3 class="card-title" id="xray-card-title">Model Inspection</h3>
+                  </div>
+                  <div class="xray-header-actions">
+                    <span id="xray-prefilter-pill" class="badge badge-abstain" hidden>
+                      Filtered before SLM — prefilter excluded
+                    </span>
+                    <div id="xray-format-tabs" class="segmented" role="group" aria-label="X-Ray format view" hidden></div>
+                    <button id="btn-xray-close" class="btn btn-secondary btn-sm" type="button">Close</button>
+                  </div>
+                </div>
+                <div id="xray-body" class="xray-body"></div>
               </article>
 
               <!-- Optional Analyzer Advisory Card (shown ONLY when Pre-highlights ON) -->
@@ -535,6 +748,74 @@
         aria-labelledby="tab-btn-benchmarks"
         hidden
       >
+        <!-- Level 3: Official studio-test Benchmark Trigger Bar -->
+        <article class="card bench-run-bar">
+          <div class="bench-run-bar-main">
+            <div>
+              <div class="eyebrow">LEVEL 3 · OFFICIAL HELD-OUT EVALUATION</div>
+              <h2 class="card-title">Run Official <code>studio-test</code> Benchmark</h2>
+              <p class="bench-run-sub" id="bench-run-config-summary">
+                Load a local GGUF model in the Model Bar to run an official split-isolated benchmark.
+              </p>
+            </div>
+            <div class="bench-run-actions">
+              <button
+                id="btn-run-slm-benchmark"
+                class="btn btn-accent"
+                type="button"
+                disabled
+                title="Load a GGUF model in the Model Bar first"
+              >
+                Run Official studio-test Benchmark
+              </button>
+              <button id="btn-bench-job-stop" class="btn btn-danger-ghost btn-sm" type="button" hidden>
+                Stop
+              </button>
+            </div>
+          </div>
+
+          <!-- Live Benchmark Job Progress -->
+          <div id="bench-job-panel" class="bench-job-panel" hidden>
+            <div class="slm-job-drawer-head">
+              <div class="slm-job-head-left">
+                <span id="bench-job-status-pill" class="slm-status-pill is-running">Running…</span>
+                <span id="bench-job-meta" class="card-hint"></span>
+              </div>
+              <span id="bench-job-pct" class="card-hint">0%</span>
+            </div>
+            <div class="slm-progress-track">
+              <div id="bench-job-progress-fill" class="slm-progress-fill"></div>
+            </div>
+            <div class="slm-job-counters">
+              <div class="slm-counter-item">
+                <span class="slm-counter-label">Progress</span>
+                <span class="slm-counter-val" id="bench-cnt-progress">0 / 0</span>
+              </div>
+              <div class="slm-counter-item">
+                <span class="slm-counter-label">Avg Latency</span>
+                <span class="slm-counter-val" id="bench-cnt-avg-ms">—</span>
+              </div>
+              <div class="slm-counter-item">
+                <span class="slm-counter-label">Throughput</span>
+                <span class="slm-counter-val" id="bench-cnt-toks">—</span>
+              </div>
+              <div class="slm-counter-item is-ok">
+                <span class="slm-counter-label">Exact</span>
+                <span class="slm-counter-val" id="bench-cnt-exact">0</span>
+              </div>
+              <div class="slm-counter-item is-warn">
+                <span class="slm-counter-label">Mismatch</span>
+                <span class="slm-counter-val" id="bench-cnt-mismatch">0</span>
+              </div>
+              <div class="slm-counter-item is-danger">
+                <span class="slm-counter-label">Malformed</span>
+                <span class="slm-counter-val" id="bench-cnt-malformed">0</span>
+              </div>
+            </div>
+            <div id="bench-job-error-box" class="validation-error-box" hidden></div>
+          </div>
+        </article>
+
         <div id="benchmarks-empty-state" class="card empty-state" hidden>
           <h3>No benchmark runs recorded yet</h3>
           <p>
@@ -764,6 +1045,25 @@
           <button id="btn-run-export" class="btn btn-primary" type="submit">Export JSONL</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal: Slice Row X-Ray Inspector -->
+  <div id="modal-xray" class="modal-backdrop" hidden>
+    <div class="modal-dialog modal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="modal-xray-title">
+      <div class="modal-header">
+        <div>
+          <div class="eyebrow">SLICE RUN · ROW X-RAY INSPECTOR</div>
+          <h3 id="modal-xray-title" class="card-title">Row Inspection</h3>
+        </div>
+        <div class="xray-header-actions">
+          <button id="btn-modal-xray-open-labeler" class="btn btn-secondary btn-sm" type="button" hidden>
+            Open in Labeler →
+          </button>
+          <button class="modal-close" data-close-modal="modal-xray" type="button" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div id="modal-xray-body" class="modal-body modal-xray-body"></div>
     </div>
   </div>
 

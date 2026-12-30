@@ -1286,6 +1286,187 @@ class StudioStore:
             "offset": safe_offset,
         }
 
+    def query_slice_rows(
+        self,
+        *,
+        macro_group: str | None = None,
+        category: str | None = None,
+        split: str | None = None,
+        source_channel: str | None = None,
+        sender_family: str | None = None,
+        received_month: str | None = None,
+        dataset_origin: str | None = None,
+        labeled: bool | str | None = None,
+        representatives_only: bool | str = False,
+        search: str | None = None,
+        limit: int | None = None,
+    ) -> dict[str, Any]:
+        """Query SLM-eligible rows for a slice while reporting skipped prefilter-excluded rows."""
+        base_clauses: list[str] = []
+        base_params: list[Any] = []
+
+        if macro_group:
+            base_clauses.append("s.macro_group = ?")
+            base_params.append(macro_group)
+        if category:
+            base_clauses.append("s.category = ?")
+            base_params.append(category)
+        if split:
+            base_clauses.append("s.split = ?")
+            base_params.append(split)
+        if source_channel:
+            base_clauses.append("s.source_channel = ?")
+            base_params.append(source_channel)
+        if sender_family:
+            base_clauses.append("s.sender_family = ?")
+            base_params.append(sender_family)
+        if received_month:
+            base_clauses.append("s.received_month = ?")
+            base_params.append(received_month)
+        if dataset_origin:
+            base_clauses.append("s.dataset_origin = ?")
+            base_params.append(dataset_origin)
+
+        labeled_flag = _coerce_optional_bool(labeled)
+        if labeled_flag is True:
+            base_clauses.append("l.source_id IS NOT NULL")
+        elif labeled_flag is False:
+            base_clauses.append("l.source_id IS NULL")
+
+        rep_flag = _coerce_optional_bool(representatives_only)
+        if rep_flag:
+            base_clauses.append("s.is_template_representative = 1")
+
+        if search and search.strip():
+            needle = f"%{search.strip()}%"
+            base_clauses.append(
+                "(s.text LIKE ? COLLATE NOCASE OR s.sender LIKE ? COLLATE NOCASE "
+                "OR s.sender_family LIKE ? COLLATE NOCASE OR s.source_id LIKE ? COLLATE NOCASE "
+                "OR s.category LIKE ? COLLATE NOCASE)"
+            )
+            base_params.extend([needle, needle, needle, needle, needle])
+
+        base_where = f"WHERE {' AND '.join(base_clauses)}" if base_clauses else ""
+        eligible_clauses = [*base_clauses, "s.is_from_me = 0", "s.prefilter_decision = 'pass'"]
+        eligible_where = f"WHERE {' AND '.join(eligible_clauses)}"
+
+        limit_sql = ""
+        query_params = list(base_params)
+        if limit is not None:
+            safe_limit = max(1, int(limit))
+            limit_sql = "LIMIT ?"
+            query_params.append(safe_limit)
+
+        with self._lock:
+            counts_row = self._conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS matched_total,
+                    SUM(CASE WHEN s.is_from_me = 0 AND s.prefilter_decision = 'pass' THEN 1 ELSE 0 END)
+                        AS eligible_count
+                FROM sources s
+                LEFT JOIN labels l ON l.source_id = s.source_id
+                {base_where}
+                """,
+                base_params,
+            ).fetchone()
+            matched_total = int(counts_row["matched_total"] or 0)
+            eligible_count = int(counts_row["eligible_count"] or 0)
+            skipped_excluded_count = max(0, matched_total - eligible_count)
+
+            rows = self._conn.execute(
+                f"""
+                WITH tmpl_stats AS (
+                    SELECT
+                        template_id,
+                        is_from_me,
+                        COUNT(*) AS template_row_count
+                    FROM sources
+                    GROUP BY template_id, is_from_me
+                )
+                SELECT
+                    s.source_id,
+                    s.external_id,
+                    s.dataset_origin,
+                    s.source_channel,
+                    s.source_app_id,
+                    s.source_app_display_name,
+                    s.sender,
+                    s.sender_family,
+                    s.primary_currency,
+                    s.received_at_iso,
+                    s.received_month,
+                    s.is_from_me,
+                    s.text,
+                    s.template_id,
+                    s.category,
+                    s.macro_group,
+                    s.prefilter_decision,
+                    s.prefilter_reason,
+                    s.split,
+                    s.is_template_representative,
+                    s.archetype,
+                    COALESCE(ts.template_row_count, 1) AS template_row_count,
+                    l.decision AS label_decision,
+                    l.target_json AS label_target_json,
+                    l.label_origin AS label_origin
+                FROM sources s
+                LEFT JOIN labels l ON l.source_id = s.source_id
+                LEFT JOIN tmpl_stats ts
+                    ON ts.template_id = s.template_id AND ts.is_from_me = s.is_from_me
+                {eligible_where}
+                ORDER BY template_row_count DESC, s.received_at_iso DESC, s.source_id ASC
+                {limit_sql}
+                """,
+                query_params,
+            ).fetchall()
+
+        items = [
+            {
+                "source_id": str(r["source_id"]),
+                "external_id": r["external_id"],
+                "dataset_origin": str(r["dataset_origin"]),
+                "source_channel": str(r["source_channel"]),
+                "source_app_id": r["source_app_id"],
+                "source_app_display_name": r["source_app_display_name"],
+                "sender": str(r["sender"]),
+                "sender_family": str(r["sender_family"]),
+                "primary_currency": str(r["primary_currency"]),
+                "received_at_iso": str(r["received_at_iso"]),
+                "received_month": str(r["received_month"]),
+                "is_from_me": bool(r["is_from_me"]),
+                "text": str(r["text"]),
+                "template_id": str(r["template_id"]),
+                "category": str(r["category"]),
+                "macro_group": str(r["macro_group"]),
+                "prefilter_decision": str(r["prefilter_decision"]),
+                "prefilter_reason": str(r["prefilter_reason"]),
+                "split": str(r["split"]),
+                "is_template_representative": bool(r["is_template_representative"]),
+                "archetype": r["archetype"],
+                "labeled": r["label_target_json"] is not None,
+                "gold": json.loads(r["label_target_json"])
+                if r["label_target_json"] is not None
+                else None,
+                "label": (
+                    {
+                        "source_id": str(r["source_id"]),
+                        "decision": str(r["label_decision"]),
+                        "target": json.loads(r["label_target_json"]),
+                        "label_origin": str(r["label_origin"]),
+                    }
+                    if r["label_target_json"] is not None
+                    else None
+                ),
+            }
+            for r in rows
+        ]
+        return {
+            "eligible_count": eligible_count,
+            "skipped_excluded_count": skipped_excluded_count,
+            "items": items,
+        }
+
     def iter_labeled_rows(
         self,
         *,

@@ -22,6 +22,13 @@ whether small models lose exact-match accuracy by miscounting Unicode-scalar
 indices (`span_offset_error_rate`) and whether offloading offset indexing to
 deterministic host code recovers accuracy and latency.
 
+> **GBNF trailing-whitespace fix**: Both `configs/sms_processing/grammars/sms-extractor.gbnf`
+> and `configs/sms_processing/grammars/sms-extractor-text-only.gbnf` terminate
+> their `root` production immediately after the closing JSON object (`root ::= ws (none | abstain | posted)`
+> with no trailing `ws`). This prevents constrained-decoded GGUF models from
+> emitting trailing whitespace loops until `max_tokens` and ensures clean
+> `finish_reason == "stop"` termination.
+
 ## 2. Four core metric groups
 
 Every benchmark run computes and stores all 4 metric groups (`src/stillcent_sms/benchmark/metrics.py`):
@@ -111,8 +118,14 @@ python scripts/run_sms_processing.py benchmark-compare
 
 You can also open `python scripts/run_sms_processing.py studio-serve` and switch
 to **Tab 3 — Benchmark Comparison** for the interactive leaderboard, paired
-Format A vs. Format B grouped bar charts, confusion matrices, and side-by-side
-Gold vs. Predicted error inspector.
+Format A vs. Format B grouped bar charts, confusion matrices, side-by-side Gold
+vs. Predicted error inspector, and the one-click **Run Official `studio-test`
+Benchmark** trigger (`POST /api/slm/run-benchmark`). The interactive trigger
+uses the Persistent Model Bar's loaded GGUF model, wire format selection, GBNF
+grammar toggle, and optional live system prompt override, enforces
+`verify_split_isolation(store)["ok"]` fail-closed, streams live progress, and
+auto-saves results to SQLite and aggregate-safe `report.json` before refreshing
+the comparison view.
 
 ## 4. Candidate on-device SLM slate
 

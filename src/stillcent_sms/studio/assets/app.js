@@ -72,6 +72,44 @@
       selectedRun: null,
       errors: { total: 0, items: [], limit: 20, offset: 0, error_type: "" },
     },
+
+    slm: {
+      models: [],
+      selectedGguf: "",
+      runtime: {
+        state: "idle",
+        loaded: false,
+        model_name: null,
+        gguf: null,
+        relative_path: null,
+        size_mb: null,
+        error: null,
+      },
+      format: "format_a_offsets",
+      grammarEnabled: true,
+      defaultPrompts: {
+        format_a_offsets: "",
+        format_b_text_only: "",
+      },
+      customPrompts: {
+        format_a_offsets: null,
+        format_b_text_only: null,
+      },
+      promptDrawerOpen: false,
+      promptEditorFormat: "format_a_offsets",
+      sampleRunning: false,
+      sampleResult: null,
+      xrayViewMode: "both",
+      sliceLimit: 20,
+      sliceEligibleCount: 0,
+      sliceSkippedCount: 0,
+      sliceEligibilitySeq: 0,
+      sliceDrawerDismissed: false,
+      job: null,
+      jobPollTimer: null,
+      lastSeenJobStatus: null,
+      modalXraySourceId: null,
+    },
   };
 
   function createEmptyDraft(defaultCurrency) {
@@ -623,6 +661,7 @@
       state.explorer.total = Number(data.total || 0);
       state.explorer.items = Array.isArray(data.items) ? data.items : [];
       renderExplorerTable();
+      updateSliceEligibilityCounts();
     } catch (err) {
       showToast(`Failed to query sources: ${err.message}`, true);
     }
@@ -827,6 +866,9 @@
         state.labeling.usedAnalyzerPrefill = false;
         state.labeling.activeField = "amount";
         state.labeling.draft = hydrateDraftFromSavedLabel(data);
+        state.slm.sampleResult = null;
+        const xrayCard = $("slm-xray-card");
+        if (xrayCard) xrayCard.hidden = true;
       }
 
       renderEditorChrome();
@@ -917,12 +959,21 @@
     const slmCount = Number(cur.template_slm_count ?? src.template_slm_count ?? 0);
     $("editor-leverage-badge").textContent = `Template covers ${fmtInt(rawCount)} raw rows · ${fmtInt(slmCount)} → SLM`;
 
+    const isPrefilterExcluded =
+      src.prefilter_decision === "exclude" || src.reaches_slm === false || src.reaches_slm === 0;
+    const pfBadge = $("editor-prefilter-badge");
+    if (pfBadge) {
+      pfBadge.hidden = !isPrefilterExcluded;
+      pfBadge.title = src.prefilter_reason ? `Prefilter reason: ${src.prefilter_reason}` : "";
+    }
+
     const ts = src.received_at_iso || src.received_month || "";
     $("editor-source-sender").textContent = `${src.sender || src.sender_family || "Alert"}${ts ? " · " + ts : ""}`;
 
     $("btn-editor-delete").hidden = !cur.label;
     renderDecisionButtons();
     renderActiveFieldPill();
+    syncSlmActionButtons();
   }
 
   function renderDecisionButtons() {
@@ -1775,6 +1826,1147 @@
     }
   }
 
+  /* ==================== INTERACTIVE LOCAL SLM STUDIO ==================== */
+
+  const SLM_FORMAT_LABELS = {
+    format_a_offsets: "Format A (Offsets)",
+    format_b_text_only: "Format B (Text-Only)",
+    both: "Both (A vs B)",
+  };
+
+  function isSlmJobRunning() {
+    return Boolean(state.slm.job && state.slm.job.status === "running");
+  }
+
+  function isSlmBusy() {
+    const rt = state.slm.runtime || {};
+    return rt.state === "loading" || rt.state === "running" || state.slm.sampleRunning || isSlmJobRunning();
+  }
+
+  function isPromptCustomized(fmt) {
+    const custom = state.slm.customPrompts[fmt];
+    const def = state.slm.defaultPrompts[fmt] || "";
+    return typeof custom === "string" && custom.trim() !== "" && custom !== def;
+  }
+
+  function isAnyActivePromptCustomized() {
+    if (state.slm.format === "both") {
+      return isPromptCustomized("format_a_offsets") || isPromptCustomized("format_b_text_only");
+    }
+    return isPromptCustomized(state.slm.format);
+  }
+
+  function getEffectiveSystemPrompt(targetFormat) {
+    const fmt = targetFormat || state.slm.format;
+    if (fmt === "both") {
+      const a = isPromptCustomized("format_a_offsets") ? state.slm.customPrompts.format_a_offsets : null;
+      const b = isPromptCustomized("format_b_text_only") ? state.slm.customPrompts.format_b_text_only : null;
+      if (!a && !b) return null;
+      const obj = {};
+      if (a) obj.format_a_offsets = a;
+      if (b) obj.format_b_text_only = b;
+      return obj;
+    }
+    return isPromptCustomized(fmt) ? state.slm.customPrompts[fmt] : null;
+  }
+
+  async function loadSlmStatus() {
+    try {
+      const data = await apiFetch("/api/slm/status");
+      state.slm.models = Array.isArray(data.models) ? data.models : [];
+      if (data.runtime && typeof data.runtime === "object") {
+        state.slm.runtime = Object.assign({}, state.slm.runtime, data.runtime);
+      }
+      if (data.default_prompts && typeof data.default_prompts === "object") {
+        state.slm.defaultPrompts.format_a_offsets = data.default_prompts.format_a_offsets || "";
+        state.slm.defaultPrompts.format_b_text_only = data.default_prompts.format_b_text_only || "";
+      }
+
+      if (state.slm.runtime.loaded && state.slm.runtime.gguf) {
+        state.slm.selectedGguf = state.slm.runtime.gguf;
+      } else if (
+        !state.slm.selectedGguf ||
+        !state.slm.models.some((m) => m.name === state.slm.selectedGguf)
+      ) {
+        state.slm.selectedGguf = state.slm.models.length ? state.slm.models[0].name : "";
+      }
+
+      renderModelBar();
+      renderPromptEditor();
+
+      if (data.job && data.job.job_id) {
+        if (data.job.status === "running") {
+          await pollSlmJob();
+        } else {
+          state.slm.job = data.job;
+          state.slm.lastSeenJobStatus = data.job.status;
+          renderJobViews();
+        }
+      }
+    } catch (err) {
+      state.slm.runtime.state = "error";
+      state.slm.runtime.error = err.message;
+      renderModelBar();
+    }
+  }
+
+  function renderModelBar() {
+    const sel = $("slm-model-select");
+    const loadBtn = $("btn-slm-load");
+    const unloadBtn = $("btn-slm-unload");
+    const pill = $("slm-status-pill");
+    const rt = state.slm.runtime || {};
+    const busy = isSlmBusy();
+
+    if (sel) {
+      clearChildren(sel);
+      if (!state.slm.models.length) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "No *.gguf models found in MODELS/";
+        sel.appendChild(opt);
+        sel.disabled = true;
+        sel.title = "Place one or more .gguf model files into MODELS/ and reload";
+      } else {
+        sel.disabled = busy;
+        sel.title = "";
+        state.slm.models.forEach((m) => {
+          const opt = document.createElement("option");
+          opt.value = m.name;
+          const mb = m.size_mb != null ? ` (${fmtNum(m.size_mb, 0)} MB)` : "";
+          opt.textContent = `${m.name}${mb}`;
+          sel.appendChild(opt);
+        });
+        if (state.slm.selectedGguf) {
+          sel.value = state.slm.selectedGguf;
+        }
+      }
+    }
+
+    const isSameLoaded = Boolean(rt.loaded && rt.gguf && rt.gguf === state.slm.selectedGguf);
+    if (loadBtn) {
+      loadBtn.hidden = isSameLoaded;
+      loadBtn.textContent = rt.loaded && !isSameLoaded ? "Switch Model" : "Load";
+      loadBtn.disabled = !state.slm.models.length || !state.slm.selectedGguf || busy;
+      loadBtn.title = !state.slm.models.length
+        ? "Drop a .gguf file into MODELS/ first"
+        : busy
+          ? "Wait for current SLM operation to finish"
+          : "Load selected GGUF model into memory";
+    }
+    if (unloadBtn) {
+      unloadBtn.hidden = !rt.loaded;
+      unloadBtn.disabled = busy;
+    }
+
+    if (pill) {
+      let label = "Idle";
+      let cls = "slm-status-pill is-idle";
+      let tip = "No model loaded";
+      if (rt.state === "loading") {
+        label = "Loading…";
+        cls = "slm-status-pill is-loading";
+        tip = "Loading GGUF model into memory…";
+      } else if (rt.state === "running" || state.slm.sampleRunning || isSlmJobRunning()) {
+        label = "Running…";
+        cls = "slm-status-pill is-running";
+        tip = `Running inference with ${rt.model_name || rt.gguf || "loaded model"}`;
+      } else if (rt.state === "error") {
+        label = "Error";
+        cls = "slm-status-pill is-error";
+        tip = rt.error || "SLM runtime error";
+      } else if (rt.loaded) {
+        const displayName = rt.model_name || rt.gguf || "Model";
+        label = `Loaded: ${displayName}`;
+        cls = "slm-status-pill is-loaded";
+        tip = `${rt.gguf || displayName}${rt.size_mb ? " · " + fmtNum(rt.size_mb, 0) + " MB" : ""}`;
+      }
+      pill.textContent = label;
+      pill.className = cls;
+      pill.title = tip;
+    }
+
+    document.querySelectorAll("[data-slm-format]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.slmFormat === state.slm.format);
+      btn.disabled = busy;
+    });
+
+    const gramToggle = $("slm-grammar-toggle");
+    const gramState = $("slm-grammar-state");
+    if (gramToggle) {
+      gramToggle.checked = Boolean(state.slm.grammarEnabled);
+      gramToggle.disabled = busy;
+    }
+    if (gramState) {
+      gramState.textContent = state.slm.grammarEnabled ? "ON" : "OFF";
+      gramState.className = `slm-grammar-pill ${state.slm.grammarEnabled ? "is-on" : "is-off"}`;
+    }
+
+    const dot = $("slm-prompt-custom-dot");
+    if (dot) {
+      dot.hidden = !isAnyActivePromptCustomized();
+    }
+
+    syncSlmActionButtons();
+  }
+
+  function renderPromptEditor() {
+    const drawer = $("slm-prompt-drawer");
+    const toggleBtn = $("btn-slm-prompt-toggle");
+    const textarea = $("slm-prompt-textarea");
+    const badge = $("slm-prompt-status-badge");
+    const resetBtn = $("btn-slm-prompt-reset");
+    const charCount = $("slm-prompt-char-count");
+    const fmt = state.slm.promptEditorFormat;
+
+    if (drawer) drawer.hidden = !state.slm.promptDrawerOpen;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", state.slm.promptDrawerOpen ? "true" : "false");
+
+    document.querySelectorAll("[data-prompt-fmt]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.promptFmt === fmt);
+    });
+
+    const defText = state.slm.defaultPrompts[fmt] || "";
+    const curVal = state.slm.customPrompts[fmt] !== null ? state.slm.customPrompts[fmt] : defText;
+    if (textarea && document.activeElement !== textarea) {
+      textarea.value = curVal;
+    }
+
+    const customized = isPromptCustomized(fmt);
+    if (badge) {
+      badge.textContent = customized ? "Customized (sent on runs)" : "Default prompt";
+      badge.className = customized ? "badge badge-abstain" : "badge badge-neutral";
+    }
+    if (resetBtn) {
+      resetBtn.disabled = !customized;
+    }
+    if (charCount) {
+      charCount.textContent = `${fmtInt(curVal.length)} chars`;
+    }
+    const dot = $("slm-prompt-custom-dot");
+    if (dot) {
+      dot.hidden = !isAnyActivePromptCustomized();
+    }
+  }
+
+  function syncSlmActionButtons() {
+    const loaded = Boolean(state.slm.runtime && state.slm.runtime.loaded);
+    const busy = isSlmBusy();
+    const jobRunning = isSlmJobRunning();
+
+    // Level 1: Tab 2 Run SLM button
+    const sampleBtn = $("btn-run-slm-sample");
+    if (sampleBtn) {
+      const hasCur = Boolean(state.labeling.current && state.labeling.current.source);
+      sampleBtn.disabled = !loaded || !hasCur || busy;
+      sampleBtn.textContent = state.slm.sampleRunning ? "Running SLM…" : "Run SLM";
+      sampleBtn.title = !loaded
+        ? "Load a GGUF model in the Model Bar first"
+        : busy
+          ? "Wait for current SLM run to finish"
+          : `Run ${state.slm.runtime.model_name || "model"} (${SLM_FORMAT_LABELS[state.slm.format]})`;
+    }
+
+    // Level 2: Tab 1 Run SLM on Slice button
+    const sliceBtn = $("btn-run-slm-slice");
+    if (sliceBtn) {
+      const elig = state.slm.sliceEligibleCount;
+      sliceBtn.disabled = !loaded || busy || elig === 0;
+      if (!loaded) {
+        sliceBtn.title = "Load a GGUF model in the Model Bar first";
+      } else if (elig === 0) {
+        sliceBtn.title = "No eligible (reaches_slm = true) rows in current Explorer filters";
+      } else if (busy) {
+        sliceBtn.title = "Another SLM job is currently running";
+      } else {
+        const cap = state.slm.sliceLimit ? Math.min(elig, state.slm.sliceLimit) : elig;
+        sliceBtn.title = `Run ${SLM_FORMAT_LABELS[state.slm.format]} on ${fmtInt(cap)} eligible rows`;
+      }
+    }
+
+    // Level 3: Tab 3 Official Benchmark button & summary
+    const benchBtn = $("btn-run-slm-benchmark");
+    const benchSummary = $("bench-run-config-summary");
+    if (benchBtn) {
+      benchBtn.disabled = !loaded || busy;
+      benchBtn.title = !loaded
+        ? "Load a GGUF model in the Model Bar first"
+        : busy
+          ? "Another SLM job is currently running"
+          : "Run official split-isolated studio-test benchmark and save to leaderboard";
+    }
+    if (benchSummary) {
+      if (!loaded) {
+        benchSummary.textContent = "Load a local GGUF model in the Model Bar to run an official split-isolated benchmark.";
+      } else {
+        const customNote = isAnyActivePromptCustomized() ? " · Custom Prompt" : " · Default Prompt";
+        benchSummary.textContent = `Active config: ${state.slm.runtime.model_name || state.slm.runtime.gguf} · ${SLM_FORMAT_LABELS[state.slm.format]} · GBNF ${state.slm.grammarEnabled ? "ON" : "OFF"}${customNote}`;
+      }
+    }
+
+    const benchStopBtn = $("btn-bench-job-stop");
+    if (benchStopBtn) {
+      benchStopBtn.hidden = !(jobRunning && state.slm.job && state.slm.job.kind === "benchmark");
+    }
+  }
+
+  async function handleLoadModel() {
+    const gguf = state.slm.selectedGguf;
+    if (!gguf) return;
+    state.slm.runtime.state = "loading";
+    state.slm.runtime.error = null;
+    renderModelBar();
+    try {
+      const res = await apiFetch("/api/slm/load", {
+        method: "POST",
+        body: { gguf },
+      });
+      if (res.runtime) {
+        state.slm.runtime = Object.assign({}, state.slm.runtime, res.runtime);
+      }
+      showToast(`Loaded ${state.slm.runtime.model_name || gguf}`);
+    } catch (err) {
+      state.slm.runtime.state = "error";
+      state.slm.runtime.error = err.message;
+      showToast(`Model load failed: ${err.message}`, true);
+    } finally {
+      renderModelBar();
+    }
+  }
+
+  async function handleUnloadModel() {
+    try {
+      const res = await apiFetch("/api/slm/unload", { method: "POST", body: {} });
+      if (res.runtime) {
+        state.slm.runtime = Object.assign({}, state.slm.runtime, res.runtime);
+      } else {
+        state.slm.runtime.loaded = false;
+        state.slm.runtime.state = "idle";
+        state.slm.runtime.model_name = null;
+        state.slm.runtime.gguf = null;
+      }
+      showToast("Model unloaded");
+    } catch (err) {
+      showToast(`Unload failed: ${err.message}`, true);
+    } finally {
+      renderModelBar();
+    }
+  }
+
+  /* -------- Level 1: Single-Sample X-Ray & Draft Label -------- */
+
+  async function runSlmOnCurrentSample() {
+    const cur = state.labeling.current;
+    if (!cur || !cur.source || !state.slm.runtime.loaded || isSlmBusy()) return;
+
+    state.slm.sampleRunning = true;
+    renderModelBar();
+    try {
+      const payload = {
+        source_id: cur.source.source_id,
+        format: state.slm.format,
+        grammar_enabled: Boolean(state.slm.grammarEnabled),
+        system_prompt: getEffectiveSystemPrompt(state.slm.format),
+      };
+      const res = await apiFetch("/api/slm/run-sample", {
+        method: "POST",
+        body: payload,
+      });
+      state.slm.sampleResult = res;
+      const fmtKeys = Array.isArray(res.formats) && res.formats.length
+        ? res.formats
+        : Object.keys(res.results || {});
+      state.slm.xrayViewMode = fmtKeys.length > 1 ? "both" : (fmtKeys[0] || "format_a_offsets");
+      renderSampleXRay();
+    } catch (err) {
+      showToast(`SLM sample run failed: ${err.message}`, true);
+    } finally {
+      state.slm.sampleRunning = false;
+      renderModelBar();
+    }
+  }
+
+  function renderSampleXRay() {
+    const card = $("slm-xray-card");
+    const body = $("xray-body");
+    const tabs = $("xray-format-tabs");
+    const pfPill = $("xray-prefilter-pill");
+    const titleEl = $("xray-card-title");
+    const data = state.slm.sampleResult;
+
+    if (!card || !body) return;
+    if (!data || !data.results) {
+      card.hidden = true;
+      return;
+    }
+
+    card.hidden = false;
+    const fmtKeys = Array.isArray(data.formats) && data.formats.length
+      ? data.formats
+      : Object.keys(data.results);
+
+    if (titleEl) {
+      const gramText = data.grammar_enabled === false ? "GBNF OFF" : "GBNF ON";
+      titleEl.textContent = `${data.model_name || state.slm.runtime.model_name || "SLM"} · ${gramText}`;
+    }
+    if (pfPill) {
+      pfPill.hidden = !data.prefilter_excluded;
+      pfPill.title = data.prefilter_reason ? `Prefilter reason: ${data.prefilter_reason}` : "";
+    }
+
+    clearChildren(tabs);
+    if (fmtKeys.length > 1) {
+      tabs.hidden = false;
+      const modes = [
+        { key: "both", label: "A vs B" },
+        { key: "format_a_offsets", label: "Format A" },
+        { key: "format_b_text_only", label: "Format B" },
+      ];
+      modes.forEach((m) => {
+        const b = makeEl("button", `seg-btn${state.slm.xrayViewMode === m.key ? " is-active" : ""}`, m.label);
+        b.type = "button";
+        b.addEventListener("click", () => {
+          state.slm.xrayViewMode = m.key;
+          renderSampleXRay();
+        });
+        tabs.appendChild(b);
+      });
+    } else {
+      tabs.hidden = true;
+    }
+
+    clearChildren(body);
+    const cur = state.labeling.current;
+    const sourceText = (cur && cur.source && cur.source.text) || "";
+    const gold = data.gold || null;
+
+    if (fmtKeys.length > 1 && state.slm.xrayViewMode === "both") {
+      const grid = makeEl("div", "xray-compare-grid");
+      fmtKeys.forEach((fk) => {
+        const fmtRes = data.results[fk];
+        if (fmtRes) {
+          grid.appendChild(
+            buildXRayFormatPane(fk, fmtRes, {
+              sourceText,
+              gold,
+              advisorySummary: fmtRes.advisory_summary || data.advisory_summary,
+              allowUseDraft: true,
+            })
+          );
+        }
+      });
+      body.appendChild(grid);
+    } else {
+      const activeFmt = fmtKeys.includes(state.slm.xrayViewMode) ? state.slm.xrayViewMode : fmtKeys[0];
+      const fmtRes = data.results[activeFmt];
+      if (fmtRes) {
+        body.appendChild(
+          buildXRayFormatPane(activeFmt, fmtRes, {
+            sourceText,
+            gold,
+            advisorySummary: fmtRes.advisory_summary || data.advisory_summary,
+            allowUseDraft: true,
+          })
+        );
+      }
+    }
+  }
+
+  function formatGoldFieldSummary(gold, field) {
+    if (!gold || typeof gold !== "object") return "—";
+    if (field === "decision") return gold.decision || "—";
+    if (field === "amount") {
+      return gold.amount ? `${gold.amount.value || "?"} ${gold.amount.currency || ""}`.trim() : "null";
+    }
+    if (field === "direction") {
+      return gold.direction ? (gold.direction.value || "—") : "null";
+    }
+    if (field === "account") {
+      return gold.account ? (gold.account.reference || "—") : "null";
+    }
+    if (field === "counterparty") {
+      return gold.counterparty ? (gold.counterparty.value || "—") : "null";
+    }
+    return "—";
+  }
+
+  function formatPredFieldSummary(payload, decision, field) {
+    if (field === "decision") return decision || (payload && payload.decision) || "malformed";
+    if (!payload || typeof payload !== "object") return "—";
+    if (field === "amount") {
+      return payload.amount ? `${payload.amount.value || "?"} ${payload.amount.currency || ""}`.trim() : "null";
+    }
+    if (field === "direction") {
+      return payload.direction ? (payload.direction.value || "—") : "null";
+    }
+    if (field === "account") {
+      return payload.account ? (payload.account.reference || "—") : "null";
+    }
+    if (field === "counterparty") {
+      return payload.counterparty ? (payload.counterparty.value || "—") : "null";
+    }
+    return "—";
+  }
+
+  function canUseAsDraft(res) {
+    if (!res) return false;
+    const candidate = res.draft_label || res.parsed_payload;
+    return Boolean(candidate && typeof candidate === "object" && candidate.decision);
+  }
+
+  function buildHighlightedSpansEl(sourceText, payload) {
+    const box = makeEl("div", "xray-span-box");
+    if (!sourceText) {
+      box.textContent = "(Source message text unavailable)";
+      return box;
+    }
+    const spans = [];
+    if (payload && typeof payload === "object") {
+      [
+        ["amount", payload.amount && payload.amount.evidence],
+        ["direction", payload.direction && payload.direction.evidence],
+        ["account", payload.account && payload.account.evidence],
+        ["counterparty", payload.counterparty && payload.counterparty.evidence],
+      ].forEach(([field, ev]) => {
+        if (ev && ev.start_scalar !== undefined && ev.end_scalar !== undefined) {
+          const s = Number(ev.start_scalar);
+          const e = Number(ev.end_scalar);
+          if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+            spans.push({ field, start: s, end: e });
+          }
+        }
+      });
+    }
+
+    if (!spans.length) {
+      box.textContent = sourceText;
+      return box;
+    }
+
+    const chars = Array.from(sourceText);
+    spans.sort((a, b) => a.start - b.start || a.end - b.end);
+
+    let cursor = 0;
+    spans.forEach((sp) => {
+      const s = Math.max(cursor, Math.min(sp.start, chars.length));
+      const e = Math.max(s, Math.min(sp.end, chars.length));
+      if (s > cursor) {
+        box.appendChild(document.createTextNode(chars.slice(cursor, s).join("")));
+      }
+      if (e > s) {
+        const mark = makeEl("mark", `xray-span xray-span-${sp.field}`, chars.slice(s, e).join(""));
+        mark.title = `${FIELD_META[sp.field].label} [${sp.start}, ${sp.end})`;
+        box.appendChild(mark);
+        cursor = e;
+      }
+    });
+    if (cursor < chars.length) {
+      box.appendChild(document.createTextNode(chars.slice(cursor).join("")));
+    }
+    return box;
+  }
+
+  function buildXRayFormatPane(fmtKey, res, ctx) {
+    const pane = makeEl("div", "xray-pane");
+    const isFmtB = String(fmtKey || "").includes("format_b");
+    const isLabeled = Boolean(res.is_labeled);
+    const payload = res.parsed_payload || null;
+    const gold = ctx.gold || res.gold || null;
+    const fm = res.field_matches || null;
+
+    // Header + Speed Pill + Optional Draft Label CTA
+    const head = makeEl("div", "xray-pane-head");
+    const headLeft = makeEl("div", "xray-header-actions");
+    headLeft.appendChild(
+      makeEl("span", `badge ${isFmtB ? "badge-posted" : "badge-val"}`, isFmtB ? "Format B · Text" : "Format A · Offsets")
+    );
+
+    if (res.reason_code && !payload) {
+      headLeft.appendChild(makeEl("span", "badge badge-abstain", `Malformed · ${res.reason_code}`));
+    } else if (!isLabeled) {
+      headLeft.appendChild(makeEl("span", "badge badge-val", "Unlabeled — inspect"));
+    } else if (res.strict_exact_match) {
+      headLeft.appendChild(makeEl("span", "badge badge-posted", "Exact Match"));
+    } else {
+      headLeft.appendChild(makeEl("span", "badge badge-abstain", res.error_type || "Mismatch"));
+    }
+
+    const speedText = [
+      res.latency_ms != null ? `${fmtNum(res.latency_ms, 0)} ms` : null,
+      res.completion_tokens != null ? `${fmtInt(res.completion_tokens)} tok` : null,
+      res.tokens_per_sec != null ? `${fmtNum(res.tokens_per_sec, 1)} tok/s` : null,
+      res.finish_reason ? String(res.finish_reason) : null,
+    ].filter(Boolean).join(" · ");
+    if (speedText) {
+      headLeft.appendChild(makeEl("span", "xray-speed-pill", speedText));
+    }
+    head.appendChild(headLeft);
+
+    if (!isLabeled && ctx.allowUseDraft && canUseAsDraft(res)) {
+      const draftBtn = makeEl("button", "btn btn-accent btn-sm", "Use as Draft Label");
+      draftBtn.type = "button";
+      draftBtn.addEventListener("click", () => applySlmDraftLabel(res));
+      head.appendChild(draftBtn);
+    }
+    pane.appendChild(head);
+
+    // (a) Parsed Fields vs. Gold
+    const fieldsGrid = makeEl("div", "xray-fields-grid");
+    const predDecision = res.decision || (payload && payload.decision) || null;
+    const fieldSpecs = [
+      {
+        key: "decision",
+        label: "Decision",
+        match: isLabeled && gold ? predDecision === gold.decision : null,
+      },
+      {
+        key: "amount",
+        label: "Amount",
+        match: isLabeled && fm ? fm.amount_currency_match : null,
+      },
+      {
+        key: "direction",
+        label: "Direction",
+        match: isLabeled && fm ? fm.direction_match : null,
+      },
+      {
+        key: "account",
+        label: "Account",
+        match: isLabeled && fm ? fm.account_match : null,
+      },
+      {
+        key: "counterparty",
+        label: "Counterparty",
+        match: isLabeled && fm ? fm.counterparty_match : null,
+      },
+    ];
+
+    fieldSpecs.forEach((fs) => {
+      let badgeCls = "xray-field-badge";
+      let icon = "";
+      if (!isLabeled) {
+        badgeCls += " is-unlabeled";
+      } else if (fs.match === true) {
+        badgeCls += " is-match";
+        icon = "✓";
+      } else if (fs.match === false) {
+        badgeCls += " is-mismatch";
+        icon = "✗";
+      }
+      const b = makeEl("div", badgeCls);
+      if (icon) b.appendChild(makeEl("span", "xf-status", icon));
+      b.appendChild(makeEl("span", "xf-name", fs.label));
+      b.appendChild(makeEl("span", "xf-val", formatPredFieldSummary(payload, predDecision, fs.key)));
+      if (isLabeled && fs.match === false && gold) {
+        b.appendChild(makeEl("span", "xf-gold", `gold: ${formatGoldFieldSummary(gold, fs.key)}`));
+      }
+      fieldsGrid.appendChild(b);
+    });
+    pane.appendChild(fieldsGrid);
+
+    // Highlighted predicted spans on message text
+    if (ctx.sourceText) {
+      pane.appendChild(buildHighlightedSpansEl(ctx.sourceText, payload));
+    }
+
+    // (c) Pipeline Trace (Advisory + Host Span Resolver / Validator)
+    const trace = makeEl("div", "xray-trace-box");
+    const adv = ctx.advisorySummary || res.advisory_summary || null;
+    const advRow = makeEl("div", "xray-trace-row");
+    advRow.appendChild(makeEl("span", "eyebrow", "ADVISORY"));
+    if (adv && typeof adv === "object") {
+      if (adv.contract) advRow.appendChild(makeEl("span", "badge badge-neutral", adv.contract));
+      const rc = Array.isArray(adv.reason_codes) ? adv.reason_codes : [];
+      advRow.appendChild(
+        makeEl("span", "badge badge-neutral", rc.length ? `reasons: ${rc.join(", ")}` : "reasons: none")
+      );
+      const cues = Array.isArray(adv.cues) ? adv.cues : [];
+      if (cues.length) {
+        const cueNames = Array.from(new Set(cues.map((c) => (typeof c === "string" ? c : c.kind)).filter(Boolean)));
+        advRow.appendChild(makeEl("span", "badge badge-neutral", `cues: ${cueNames.join(", ")}`));
+      }
+    } else {
+      advRow.appendChild(makeEl("span", "card-hint", "No advisory summary returned"));
+    }
+    trace.appendChild(advRow);
+
+    const valRow = makeEl("div", "xray-trace-row");
+    valRow.appendChild(makeEl("span", "eyebrow", "HOST RESOLVER"));
+    if (res.reason_code) {
+      valRow.appendChild(makeEl("span", "badge badge-abstain", `reason_code: ${res.reason_code}`));
+    } else {
+      valRow.appendChild(makeEl("span", "badge badge-posted", "valid alert-extractor/2"));
+    }
+    if (res.span_offset_error) {
+      valRow.appendChild(makeEl("span", "badge badge-abstain", "span_offset_error"));
+    } else if (res.resolved_span_exact_match === true) {
+      valRow.appendChild(makeEl("span", "badge badge-posted", "resolved_span_exact_match"));
+    }
+    if (res.error_type) {
+      valRow.appendChild(makeEl("span", "badge badge-neutral", `error_type: ${res.error_type}`));
+    }
+    trace.appendChild(valRow);
+    pane.appendChild(trace);
+
+    // (b) Raw Model Output (collapsible monospace block)
+    const rawStr = res.raw_output !== undefined && res.raw_output !== null ? String(res.raw_output) : "";
+    const details = makeEl("details", "xray-raw-details");
+    details.appendChild(makeEl("summary", "", `Raw Model Output (${fmtInt(rawStr.length)} chars)`));
+    details.appendChild(makeEl("pre", "xray-raw-pre", rawStr || "(empty output)"));
+    pane.appendChild(details);
+
+    return pane;
+  }
+
+  function applySlmDraftLabel(res) {
+    const cur = state.labeling.current;
+    if (!cur) return;
+    const tokens = cur.tokens || [];
+    const src = cur.source || {};
+    const defaultCurr = src.primary_currency || "INR";
+    const target = res.draft_label || res.parsed_payload;
+    if (!target || typeof target !== "object") return;
+
+    const dt = res.draft_tokens || {};
+    const draft = createEmptyDraft(defaultCurr);
+    draft.notes = state.labeling.draft.notes || "";
+    draft.decision = target.decision || "posted";
+
+    if (draft.decision === "posted") {
+      if (target.amount) {
+        draft.amount_tokens = Array.isArray(dt.amount_tokens)
+          ? dt.amount_tokens.slice()
+          : mapSpanToTokenIndices(tokens, target.amount.evidence);
+        draft.amount_value = target.amount.value || "";
+        if (target.amount.currency && state.currencies.includes(target.amount.currency)) {
+          draft.currency = target.amount.currency;
+        }
+      }
+      if (target.direction) {
+        draft.direction_tokens = Array.isArray(dt.direction_tokens)
+          ? dt.direction_tokens.slice()
+          : mapSpanToTokenIndices(tokens, target.direction.evidence);
+        draft.direction = target.direction.value || "";
+      }
+      if (target.account === null) {
+        draft.account_null = true;
+      } else if (target.account) {
+        draft.account_tokens = Array.isArray(dt.account_tokens)
+          ? dt.account_tokens.slice()
+          : mapSpanToTokenIndices(tokens, target.account.evidence);
+        draft.account_reference = target.account.reference || "";
+      }
+      if (target.counterparty === null) {
+        draft.counterparty_null = true;
+      } else if (target.counterparty) {
+        draft.counterparty_tokens = Array.isArray(dt.counterparty_tokens)
+          ? dt.counterparty_tokens.slice()
+          : mapSpanToTokenIndices(tokens, target.counterparty.evidence);
+        draft.counterparty_value = target.counterparty.value || "";
+      }
+    }
+
+    state.labeling.draft = draft;
+    renderDecisionButtons();
+    renderTokenCanvas();
+    renderFieldInspectors();
+    runLiveValidation();
+    showToast("Populated Tap-the-Word draft from SLM prediction — review and save");
+  }
+
+  /* -------- Level 2: Explorer Slice Run & Live Progress Drawer -------- */
+
+  function cleanExplorerFilters(filters) {
+    const out = {};
+    Object.entries(filters || {}).forEach(([k, v]) => {
+      if (k === "representatives_only") {
+        if (v) out[k] = true;
+      } else if (v !== "" && v !== null && v !== undefined) {
+        out[k] = v;
+      }
+    });
+    return out;
+  }
+
+  async function updateSliceEligibilityCounts() {
+    const f = state.explorer.filters;
+    const total = state.explorer.total;
+    const seq = ++state.slm.sliceEligibilitySeq;
+
+    let eligible = 0;
+    let skipped = 0;
+    if (f.prefilter_decision === "pass") {
+      eligible = total;
+      skipped = 0;
+    } else if (f.prefilter_decision === "exclude") {
+      eligible = 0;
+      skipped = total;
+    } else if (total > 0) {
+      try {
+        const passFilters = Object.assign({}, f, { prefilter_decision: "pass" });
+        const qs = buildSourcesQuery(passFilters, 1, 0);
+        const passData = await apiFetch(`/api/sources?${qs}`);
+        if (seq !== state.slm.sliceEligibilitySeq) return;
+        eligible = Number(passData.total || 0);
+        skipped = Math.max(0, total - eligible);
+      } catch (_err) {
+        if (seq !== state.slm.sliceEligibilitySeq) return;
+        eligible = total;
+        skipped = 0;
+      }
+    }
+
+    state.slm.sliceEligibleCount = eligible;
+    state.slm.sliceSkippedCount = skipped;
+
+    const eligEl = $("slice-slm-eligible-badge");
+    const skipEl = $("slice-slm-skipped-badge");
+    if (eligEl) eligEl.textContent = `${fmtInt(eligible)} eligible (reaches SLM)`;
+    if (skipEl) skipEl.textContent = `${fmtInt(skipped)} prefilter-excluded skipped`;
+    syncSlmActionButtons();
+  }
+
+  async function runSlmOnSlice() {
+    if (!state.slm.runtime.loaded || isSlmBusy()) return;
+    try {
+      const payload = {
+        filters: cleanExplorerFilters(state.explorer.filters),
+        limit: state.slm.sliceLimit,
+        format: state.slm.format,
+        grammar_enabled: Boolean(state.slm.grammarEnabled),
+        system_prompt: getEffectiveSystemPrompt(state.slm.format),
+      };
+      const job = await apiFetch("/api/slm/run-slice", {
+        method: "POST",
+        body: payload,
+      });
+      state.slm.sliceDrawerDismissed = false;
+      state.slm.job = job;
+      state.slm.lastSeenJobStatus = job.status;
+      renderModelBar();
+      renderJobViews();
+      scheduleSlmJobPoll();
+    } catch (err) {
+      showToast(`Slice SLM run failed: ${err.message}`, true);
+    }
+  }
+
+  /* -------- Level 3: Official studio-test Benchmark -------- */
+
+  async function runOfficialBenchmark() {
+    if (!state.slm.runtime.loaded || isSlmBusy()) return;
+    try {
+      const payload = {
+        format: state.slm.format,
+        grammar_enabled: Boolean(state.slm.grammarEnabled),
+        system_prompt: getEffectiveSystemPrompt(state.slm.format),
+      };
+      const job = await apiFetch("/api/slm/run-benchmark", {
+        method: "POST",
+        body: payload,
+      });
+      state.slm.job = job;
+      state.slm.lastSeenJobStatus = job.status;
+      renderModelBar();
+      renderJobViews();
+      scheduleSlmJobPoll();
+    } catch (err) {
+      showToast(`Official benchmark failed to start: ${err.message}`, true);
+    }
+  }
+
+  /* -------- Shared Job Polling, Stop, Save, & Row X-Ray Modal -------- */
+
+  function clearSlmJobPoll() {
+    if (state.slm.jobPollTimer) {
+      clearTimeout(state.slm.jobPollTimer);
+      state.slm.jobPollTimer = null;
+    }
+  }
+
+  function scheduleSlmJobPoll() {
+    clearSlmJobPoll();
+    if (!isSlmJobRunning()) return;
+    state.slm.jobPollTimer = setTimeout(pollSlmJob, 600);
+  }
+
+  async function pollSlmJob() {
+    clearSlmJobPoll();
+    try {
+      const job = await apiFetch("/api/slm/job");
+      const prevStatus = state.slm.lastSeenJobStatus;
+      state.slm.job = job;
+      state.slm.lastSeenJobStatus = job.status;
+
+      renderModelBar();
+      renderJobViews();
+
+      if (job.status === "running") {
+        scheduleSlmJobPoll();
+      } else if (prevStatus === "running") {
+        if (job.kind === "benchmark" && (job.status === "completed" || job.status === "stopped")) {
+          showToast("Official studio-test benchmark complete — refreshing leaderboard");
+          await loadBenchmarks();
+        } else if (job.kind === "slice" && job.status === "completed") {
+          showToast(`Slice SLM run completed (${fmtInt(job.completed)} / ${fmtInt(job.total)})`);
+        } else if (job.status === "stopped") {
+          showToast("SLM job stopped — partial results preserved");
+        } else if (job.status === "failed") {
+          showToast(`SLM job failed: ${job.error || "Unknown error"}`, true);
+        }
+      }
+    } catch (err) {
+      showToast(`Job status poll failed: ${err.message}`, true);
+    }
+  }
+
+  async function stopSlmJob() {
+    try {
+      const res = await apiFetch("/api/slm/job/stop", { method: "POST", body: {} });
+      if (res && res.job_id) {
+        state.slm.job = Object.assign({}, state.slm.job || {}, res);
+      }
+      showToast("Stopping SLM job after current alert…");
+      renderJobViews();
+      scheduleSlmJobPoll();
+    } catch (err) {
+      showToast(`Failed to stop job: ${err.message}`, true);
+    }
+  }
+
+  async function saveSliceJobToBenchmarks() {
+    const saveBtn = $("btn-slm-job-save");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await apiFetch("/api/slm/job/save", { method: "POST", body: {} });
+      if (state.slm.job && Array.isArray(res.saved_run_ids)) {
+        state.slm.job.saved_run_ids = res.saved_run_ids;
+      }
+      showToast("Saved slice benchmark results to Benchmarks");
+      renderJobViews();
+      await loadBenchmarks();
+    } catch (err) {
+      showToast(`Save to Benchmarks failed: ${err.message}`, true);
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  function applyJobStatusPill(el, status) {
+    if (!el) return;
+    const map = {
+      running: { text: "Running…", cls: "slm-status-pill is-running" },
+      completed: { text: "Completed", cls: "slm-status-pill is-loaded" },
+      stopped: { text: "Stopped", cls: "slm-status-pill is-loading" },
+      failed: { text: "Failed", cls: "slm-status-pill is-error" },
+      idle: { text: "Idle", cls: "slm-status-pill is-idle" },
+    };
+    const cfg = map[status] || map.idle;
+    el.textContent = cfg.text;
+    el.className = cfg.cls;
+  }
+
+  function renderJobViews() {
+    const job = state.slm.job;
+    renderSliceJobDrawer(job && job.kind === "slice" ? job : null);
+    renderBenchmarkJobPanel(job && job.kind === "benchmark" ? job : null);
+    syncSlmActionButtons();
+  }
+
+  function renderSliceJobDrawer(job) {
+    const drawer = $("slm-slice-drawer");
+    if (!drawer) return;
+    if (!job || (state.slm.sliceDrawerDismissed && job.status !== "running")) {
+      drawer.hidden = true;
+      return;
+    }
+    drawer.hidden = false;
+
+    applyJobStatusPill($("slm-slice-status-pill"), job.status);
+    const fmts = Array.isArray(job.formats) ? job.formats.join(", ") : "";
+    $("slm-slice-title").textContent = `${job.model_name || "SLM"} · Slice Run`;
+    $("slm-slice-meta").textContent = [
+      fmts,
+      job.grammar_enabled === false ? "GBNF OFF" : "GBNF ON",
+      job.eligible_count != null ? `${fmtInt(job.eligible_count)} eligible` : null,
+      job.skipped_excluded_count ? `${fmtInt(job.skipped_excluded_count)} excluded skipped` : null,
+    ].filter(Boolean).join(" · ");
+
+    const total = Number(job.total || 0);
+    const completed = Number(job.completed || 0);
+    const pct = total > 0 ? Math.min(100, (completed / total) * 100) : 0;
+    $("slm-slice-progress-fill").style.width = `${pct.toFixed(1)}%`;
+
+    $("slm-cnt-progress").textContent = `${fmtInt(completed)} / ${fmtInt(total)}`;
+    $("slm-cnt-avg-ms").textContent = job.avg_ms != null ? `${fmtNum(job.avg_ms, 0)} ms` : "—";
+    $("slm-cnt-toks").textContent = job.tokens_per_sec != null ? `${fmtNum(job.tokens_per_sec, 1)} tok/s` : "—";
+    $("slm-cnt-exact").textContent = fmtInt(job.exact_count || 0);
+    $("slm-cnt-mismatch").textContent = fmtInt(job.mismatch_count || 0);
+    $("slm-cnt-malformed").textContent = fmtInt(job.malformed_count || 0);
+    $("slm-cnt-unlabeled").textContent = fmtInt(job.unlabeled_count || 0);
+
+    const isRunning = job.status === "running";
+    const labeledCompleted =
+      Number(job.exact_count || 0) + Number(job.mismatch_count || 0) + Number(job.malformed_count || 0);
+    const alreadySaved = Array.isArray(job.saved_run_ids) && job.saved_run_ids.length > 0;
+
+    $("btn-slm-job-stop").hidden = !isRunning;
+    $("btn-slm-drawer-close").hidden = isRunning;
+    const saveBtn = $("btn-slm-job-save");
+    const savedBadge = $("slm-job-saved-badge");
+    if (saveBtn) {
+      saveBtn.hidden = isRunning || alreadySaved || labeledCompleted === 0 || job.status === "failed";
+      saveBtn.disabled = false;
+    }
+    if (savedBadge) {
+      savedBadge.hidden = !alreadySaved;
+    }
+
+    const errBox = $("slm-slice-error-box");
+    if (errBox) {
+      errBox.hidden = !job.error;
+      errBox.textContent = job.error || "";
+    }
+
+    // Completed rows feed (newest first for live visibility)
+    const feed = $("slm-slice-feed");
+    clearChildren(feed);
+    const rows = Array.isArray(job.results) ? job.results : [];
+    if (!rows.length) {
+      feed.appendChild(
+        makeEl("div", "chart-empty", isRunning ? "Waiting for first alert result…" : "No completed rows yet.")
+      );
+      return;
+    }
+
+    rows.slice().reverse().forEach((item) => {
+      const btn = makeEl("button", "slm-feed-row");
+      btn.type = "button";
+
+      const left = makeEl("div", "slm-feed-row-left");
+      const fmt = item.format || "";
+      if (fmt) {
+        const isFmtB = fmt.includes("format_b");
+        left.appendChild(makeEl("span", `badge ${isFmtB ? "badge-posted" : "badge-val"}`, isFmtB ? "B" : "A"));
+      }
+
+      if (item.reason_code && !item.parsed_payload) {
+        left.appendChild(makeEl("span", "badge badge-abstain", "malformed"));
+      } else if (!item.is_labeled) {
+        left.appendChild(makeEl("span", "badge badge-val", "unlabeled"));
+      } else if (item.strict_exact_match) {
+        left.appendChild(makeEl("span", "badge badge-posted", "exact"));
+      } else {
+        left.appendChild(makeEl("span", "badge badge-abstain", "mismatch"));
+      }
+
+      const dec = item.decision || (item.parsed_payload && item.parsed_payload.decision) || "—";
+      left.appendChild(makeEl("span", `badge badge-${dec}`, dec));
+
+      const snippet = item.source_text || item.text || item.source_id || "Alert";
+      left.appendChild(makeEl("span", "slm-feed-snippet", snippet));
+      btn.appendChild(left);
+
+      const right = makeEl("div", "slm-feed-row-right");
+      if (item.latency_ms != null) {
+        right.appendChild(makeEl("span", "", `${fmtNum(item.latency_ms, 0)} ms`));
+      }
+      right.appendChild(makeEl("span", "card-hint", "Inspect →"));
+      btn.appendChild(right);
+
+      btn.addEventListener("click", () => openSliceRowXRayModal(item));
+      feed.appendChild(btn);
+    });
+  }
+
+  function renderBenchmarkJobPanel(job) {
+    const panel = $("bench-job-panel");
+    if (!panel) return;
+    if (!job) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+
+    applyJobStatusPill($("bench-job-status-pill"), job.status);
+    const fmts = Array.isArray(job.formats) ? job.formats.join(", ") : "";
+    $("bench-job-meta").textContent = `${job.model_name || "SLM"} · ${fmts} · ${job.grammar_enabled === false ? "GBNF OFF" : "GBNF ON"}`;
+
+    const total = Number(job.total || 0);
+    const completed = Number(job.completed || 0);
+    const pct = total > 0 ? Math.min(100, (completed / total) * 100) : 0;
+    $("bench-job-progress-fill").style.width = `${pct.toFixed(1)}%`;
+    $("bench-job-pct").textContent = `${pct.toFixed(0)}%`;
+
+    $("bench-cnt-progress").textContent = `${fmtInt(completed)} / ${fmtInt(total)}`;
+    $("bench-cnt-avg-ms").textContent = job.avg_ms != null ? `${fmtNum(job.avg_ms, 0)} ms` : "—";
+    $("bench-cnt-toks").textContent = job.tokens_per_sec != null ? `${fmtNum(job.tokens_per_sec, 1)} tok/s` : "—";
+    $("bench-cnt-exact").textContent = fmtInt(job.exact_count || 0);
+    $("bench-cnt-mismatch").textContent = fmtInt(job.mismatch_count || 0);
+    $("bench-cnt-malformed").textContent = fmtInt(job.malformed_count || 0);
+
+    const errBox = $("bench-job-error-box");
+    if (errBox) {
+      errBox.hidden = !job.error;
+      errBox.textContent = job.error || "";
+    }
+  }
+
+  async function openSliceRowXRayModal(item) {
+    const body = $("modal-xray-body");
+    const titleEl = $("modal-xray-title");
+    const openLabelerBtn = $("btn-modal-xray-open-labeler");
+    if (!body) return;
+
+    const sourceId = item.source_id || null;
+    state.slm.modalXraySourceId = sourceId;
+    if (titleEl) {
+      titleEl.textContent = sourceId ? `Row ${sourceId}` : "Slice Row X-Ray";
+    }
+    if (openLabelerBtn) {
+      openLabelerBtn.hidden = !sourceId;
+    }
+
+    let sourceText = item.source_text || item.text || "";
+    if (!sourceText && sourceId) {
+      const localRow = state.explorer.items.find((r) => r.source_id === sourceId);
+      if (localRow && localRow.text) {
+        sourceText = localRow.text;
+      } else {
+        try {
+          const ed = await apiFetch(`/api/sources/${encodeURIComponent(sourceId)}/editor`);
+          sourceText = (ed.source && ed.source.text) || "";
+        } catch (_err) {
+          sourceText = "";
+        }
+      }
+    }
+
+    clearChildren(body);
+    if (item.results && typeof item.results === "object") {
+      Object.entries(item.results).forEach(([fk, fmtRes]) => {
+        body.appendChild(
+          buildXRayFormatPane(fk, fmtRes, {
+            sourceText,
+            gold: item.gold || fmtRes.gold || null,
+            advisorySummary: fmtRes.advisory_summary || item.advisory_summary,
+            allowUseDraft: false,
+          })
+        );
+      });
+    } else {
+      body.appendChild(
+        buildXRayFormatPane(item.format || "format_a_offsets", item, {
+          sourceText,
+          gold: item.gold || null,
+          advisorySummary: item.advisory_summary,
+          allowUseDraft: false,
+        })
+      );
+    }
+
+    openModal("modal-xray");
+  }
+
   /* ==================== EVENT BINDINGS ==================== */
 
   function bindEvents() {
@@ -1797,6 +2989,95 @@
     });
     $("form-splits").addEventListener("submit", handleAssignSplits);
     $("form-export").addEventListener("submit", handleExportColab);
+
+    // Persistent Local SLM Model Bar & Prompt Editor
+    $("slm-model-select").addEventListener("change", (e) => {
+      state.slm.selectedGguf = e.target.value;
+      renderModelBar();
+    });
+    $("btn-slm-load").addEventListener("click", handleLoadModel);
+    $("btn-slm-unload").addEventListener("click", handleUnloadModel);
+
+    document.querySelectorAll("[data-slm-format]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextFmt = btn.dataset.slmFormat;
+        state.slm.format = nextFmt;
+        if (nextFmt === "format_a_offsets" || nextFmt === "format_b_text_only") {
+          state.slm.promptEditorFormat = nextFmt;
+        }
+        renderModelBar();
+        renderPromptEditor();
+      });
+    });
+
+    $("slm-grammar-toggle").addEventListener("change", (e) => {
+      state.slm.grammarEnabled = e.target.checked;
+      renderModelBar();
+    });
+
+    $("btn-slm-prompt-toggle").addEventListener("click", () => {
+      state.slm.promptDrawerOpen = !state.slm.promptDrawerOpen;
+      renderPromptEditor();
+    });
+    $("btn-slm-prompt-close").addEventListener("click", () => {
+      state.slm.promptDrawerOpen = false;
+      renderPromptEditor();
+    });
+    document.querySelectorAll("[data-prompt-fmt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.slm.promptEditorFormat = btn.dataset.promptFmt;
+        renderPromptEditor();
+      });
+    });
+    $("slm-prompt-textarea").addEventListener("input", (e) => {
+      const fmt = state.slm.promptEditorFormat;
+      const val = e.target.value;
+      const def = state.slm.defaultPrompts[fmt] || "";
+      state.slm.customPrompts[fmt] = val === def ? null : val;
+      renderPromptEditor();
+      syncSlmActionButtons();
+    });
+    $("btn-slm-prompt-reset").addEventListener("click", () => {
+      const fmt = state.slm.promptEditorFormat;
+      state.slm.customPrompts[fmt] = null;
+      const ta = $("slm-prompt-textarea");
+      if (ta) ta.value = state.slm.defaultPrompts[fmt] || "";
+      renderPromptEditor();
+      syncSlmActionButtons();
+      showToast("System prompt reset to default");
+    });
+
+    // Level 1: Single-Sample X-Ray controls
+    $("btn-run-slm-sample").addEventListener("click", runSlmOnCurrentSample);
+    $("btn-xray-close").addEventListener("click", () => {
+      $("slm-xray-card").hidden = true;
+    });
+
+    // Level 2: Slice SLM controls
+    document.querySelectorAll("[data-slice-limit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const raw = btn.dataset.sliceLimit;
+        state.slm.sliceLimit = raw === "" ? null : parseInt(raw, 10);
+        document.querySelectorAll("[data-slice-limit]").forEach((b) => b.classList.toggle("is-active", b === btn));
+        syncSlmActionButtons();
+      });
+    });
+    $("btn-run-slm-slice").addEventListener("click", runSlmOnSlice);
+    $("btn-slm-job-stop").addEventListener("click", stopSlmJob);
+    $("btn-slm-job-save").addEventListener("click", saveSliceJobToBenchmarks);
+    $("btn-slm-drawer-close").addEventListener("click", () => {
+      state.slm.sliceDrawerDismissed = true;
+      $("slm-slice-drawer").hidden = true;
+    });
+    $("btn-modal-xray-open-labeler").addEventListener("click", () => {
+      const sid = state.slm.modalXraySourceId;
+      closeModal("modal-xray");
+      if (sid) openSliceInLabeler(sid);
+    });
+
+    // Level 3: Official studio-test Benchmark controls
+    $("btn-run-slm-benchmark").addEventListener("click", runOfficialBenchmark);
+    $("btn-bench-job-stop").addEventListener("click", stopSlmJob);
 
     // Explorer chart toggles
     document.querySelectorAll("[data-comp-mode]").forEach((btn) => {
@@ -1980,6 +3261,7 @@
       if (evt.key === "Escape") {
         closeModal("modal-splits");
         closeModal("modal-export");
+        closeModal("modal-xray");
         return;
       }
       if (state.activeTab !== "labeling" || !state.labeling.current) return;
@@ -2087,7 +3369,7 @@
   async function init() {
     bindEvents();
     populateCurrencyDropdown();
-    await Promise.all([loadOverview(), refreshExplorerTable(), loadBenchmarks()]);
+    await Promise.all([loadOverview(), refreshExplorerTable(), loadBenchmarks(), loadSlmStatus()]);
   }
 
   if (document.readyState === "loading") {
