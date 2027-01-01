@@ -1,4 +1,4 @@
-# Additional native WSL2 dependencies for local LoRA/QLoRA experiments.
+# Additional native WSL2 dependencies for local LoRA/QLoRA/Full-FT experiments.
 # Install the CUDA-specific Torch wheel and requirements.txt first.
 
 datasets==5.0.1
@@ -7,3 +7,6 @@ trl==1.9.2
 bitsandbytes==0.50.0
 sentencepiece==0.2.2
 rapidfuzz==3.14.5
+pyyaml==6.0.3
+wandb==0.19.11
+nvidia-ml-py==12.570.86

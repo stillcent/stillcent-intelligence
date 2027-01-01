@@ -1,0 +1,34 @@
+# Canonical model config: Gemma-3-270M-IT (synchronized with scripts/fetch_models.sh)
+model:
+  name: "gemma-3-270m-it"
+  hf_model_id: "google/gemma-3-270m-it"
+  revision: null
+  local_dir: null
+  parameter_class: "270M"
+  memory_class: "sub_500m"
+  gated: true
+  torch_dtype: "bfloat16"
+  attn_implementation: "sdpa"
+  trust_remote_code: false
+  max_seq_length: 2048
+  lora_target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+  chat_template:
+    enable_thinking: null
+    add_generation_prompt: true
+    extra_kwargs: {}
+    assistant_prefix: null
+    eos_token: null
+    pad_token: null
+    append_eos_to_target: true
+  gguf:
+    repo_id: "unsloth/gemma-3-270m-it-GGUF"
+    filename_prefix: "gemma-3-270m-it"
+    quant_sweep: ["Q3_K_M", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"]
+    extra_files: []

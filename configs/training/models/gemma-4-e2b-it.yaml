@@ -1,0 +1,36 @@
+# Canonical model config: Gemma-4-E2B-IT (synchronized with scripts/fetch_models.sh)
+model:
+  name: "gemma-4-e2b-it"
+  hf_model_id: "google/gemma-4-E2B-it"
+  revision: null
+  local_dir: null
+  parameter_class: "2B effective"
+  memory_class: "2b_class"
+  gated: true
+  torch_dtype: "bfloat16"
+  attn_implementation: "sdpa"
+  trust_remote_code: false
+  max_seq_length: 2048
+  lora_target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+  chat_template:
+    enable_thinking: null
+    add_generation_prompt: true
+    extra_kwargs: {}
+    assistant_prefix: null
+    eos_token: null
+    pad_token: null
+    append_eos_to_target: true
+  gguf:
+    repo_id: "unsloth/gemma-4-E2B-it-GGUF"
+    filename_prefix: "gemma-4-E2B-it"
+    quant_sweep: ["Q3_K_M", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"]
+    extra_files:
+      - "gemma-4-E2B-it-Q3_K_S.gguf"
+      - "gemma-4-E2B-it-IQ4_XS.gguf"

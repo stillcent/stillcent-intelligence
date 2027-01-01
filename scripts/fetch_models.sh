@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Download GGUFs for the candidate SLM benchmark slate; see docs/BENCHMARK.md.
-# Per user direction we now sweep multiple quantizations per model so each
+# Download GGUFs for the canonical candidate SLM slate defined in
+# configs/training/models/*.yaml and documented in docs/BENCHMARK.md.
+# Per user direction we sweep multiple quantizations per model so each
 # candidate's quality/size tradeoff curve can be measured directly. Bonsai is
 # excluded — Bonsai is published only at Q1_0 and the run currently fails for
 # it.

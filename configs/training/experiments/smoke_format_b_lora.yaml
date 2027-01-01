@@ -1,0 +1,37 @@
+# Fast Format B LoRA smoke test for end-to-end pipeline verification.
+base_config: "configs/training/base_sft.yaml"
+model_config: "configs/training/models/gemma-3-270m-it.yaml"
+
+experiment:
+  name: "smoke_format_b_lora"
+  description: "Fast 20-step Format B BF16 LoRA smoke run to verify training, masking, and greedy val eval"
+  visibility: "public"
+  tags: ["stillcent", "sft", "smoke", "format_b", "lora"]
+  seed: 42
+
+dataset:
+  export_dir: null
+  grounding_format: "format_b"
+  advisory_evidence_dropout_prob: 0.15
+  max_train_samples: 64
+  max_val_samples: 32
+
+training:
+  mode: "lora"
+  output_dir: "TRAINING_ARTIFACTS/runs/smoke_format_b_lora"
+  num_train_epochs: 1.0
+  max_steps: 20
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 4
+  gradient_accumulation_steps: 4
+  learning_rate: 2.0e-4
+  logging_steps: 5
+  eval_strategy: "steps"
+  eval_steps: 10
+  save_strategy: "steps"
+  save_steps: 10
+  save_total_limit: 1
+  early_stopping_patience: 2
+
+tracking:
+  mode: "offline"
