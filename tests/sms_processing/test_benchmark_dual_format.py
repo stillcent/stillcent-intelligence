@@ -185,7 +185,8 @@ def test_format_b_prompt_and_grammar_assets() -> None:
     assert '"evidence":"[Google Wallet]"' in prompt
 
     grammar = grammar_bytes.decode("utf-8")
-    assert "root ::= ws (none | abstain | posted) ws" in grammar
+    assert "root ::= ws (none | abstain | posted)\n" in grammar
+    assert "root ::= ws (none | abstain | posted) ws" not in grammar
     assert '"\\"evidence\\"" ws ":" ws json-string' in grammar
     assert "start_scalar" not in grammar
     assert "end_scalar" not in grammar

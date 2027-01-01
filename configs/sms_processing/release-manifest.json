@@ -29,7 +29,7 @@
     {
       "path": "grammars/sms-extractor.gbnf",
       "contract": "stillcent.extractor-grammar/2",
-      "sha256": "ea57b32f71d75bd5ae0def1f6b5d71532a93c5614cc780dacbbf90f93de3181d"
+      "sha256": "698fe4be1a8b5fce1aa1fbabdb06eeb7c0f685d55cfdae04c1b255b91e4724ad"
     },
     {
       "path": "profiles/account-resolution.json",

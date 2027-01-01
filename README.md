@@ -119,7 +119,7 @@ ignored `PRIVATE_DATA/sms_processing/`.
 | `studio-ingest [--sms-json <path>] [--include-global-alerts]` | Ingest local SMS archive and/or `global-alerts-v1.json` into Dataset Studio SQLite | [Dataset Studio](docs/DATASET_STUDIO.md) |
 | `studio-generate-synthetic [--count 600] [--seed 42] [--ingest]` | Generate multi-channel synthetic alerts with exact spans | [Dataset Studio](docs/DATASET_STUDIO.md) |
 | `studio-split [--train 0.75 --val 0.10 --test 0.15] [--reset]` | Assign template-disjoint stratified `train`/`val`/`test` splits | [Dataset Studio](docs/DATASET_STUDIO.md) |
-| `studio-serve [--port 8765]` | Serve the local loopback Dataset Studio UI (`127.0.0.1` only) | [Dataset Studio](docs/DATASET_STUDIO.md) |
+| `studio-serve [--port 8765]` | Serve the local loopback Dataset Studio UI (`127.0.0.1` only) with interactive local SLM playground, X-Ray, slice runs, and official benchmarks | [Dataset Studio](docs/DATASET_STUDIO.md) |
 | `studio-export --output-dir <dir> [--format a\|b\|both]` | Export leakage-verified Google Colab JSONL (`train`/`val`/`test`) | [Dataset Studio](docs/DATASET_STUDIO.md) |
 | `studio-stats` | Print aggregate Dataset Studio counts and split isolation status | [Dataset Studio](docs/DATASET_STUDIO.md) |
 | `benchmark-run --gguf <path> [--source studio-test\|global-alerts\|jsonl] [--format format_a\|format_b\|both]` | Run dual-format (Format A vs. Format B) local GGUF benchmark | [Benchmark](docs/BENCHMARK.md) |
@@ -145,7 +145,7 @@ fine-tuning, evaluated head-to-head via `benchmark-run`.
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) — unified `alert-pipeline/2` stages, contracts, reconciliation, asset sync, status vocabulary, and fine-tuning architecture
-- [Dataset Studio guide](docs/DATASET_STUDIO.md) — plain SQLite Dataset Studio, 27-category collapse, visualization dashboard, Tap-the-Word labeling, synthetic generator, splits, and Colab export
+- [Dataset Studio guide](docs/DATASET_STUDIO.md) — plain SQLite Dataset Studio, 27-category collapse, visualization dashboard, Tap-the-Word labeling, interactive local SLM playground/X-Ray & slice runs, synthetic generator, splits, and Colab export
 - [Benchmark guide](docs/BENCHMARK.md) — dual-format Format A vs. Format B GGUF harness, 4 metric groups, and candidate SLM slate
 - [WSL and local setup](docs/WSL_AND_LOCAL_SETUP.md) — WSL Ubuntu `.venv`, native WSL2 `ext4` CUDA setup, CI parity, macOS Apple FM, and local archive utilities
 - [Repository & agent instructions](AGENTS.md) — canonical rules for humans and coding agents
