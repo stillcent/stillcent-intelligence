@@ -1,0 +1,35 @@
+# Canonical model config: LFM2.5-1.2B-Instruct (synchronized with scripts/fetch_models.sh)
+model:
+  name: "lfm2.5-1.2b-instruct"
+  hf_model_id: "LiquidAI/LFM2.5-1.2B-Instruct"
+  revision: null
+  local_dir: null
+  parameter_class: "1.2B"
+  memory_class: "1b_class"
+  gated: false
+  torch_dtype: "bfloat16"
+  attn_implementation: "sdpa"
+  trust_remote_code: false
+  max_seq_length: 2048
+  lora_target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "out_proj"
+    - "in_proj"
+    - "w1"
+    - "w2"
+    - "w3"
+  chat_template:
+    enable_thinking: null
+    add_generation_prompt: true
+    extra_kwargs: {}
+    assistant_prefix: null
+    eos_token: null
+    pad_token: null
+    append_eos_to_target: true
+  gguf:
+    repo_id: "unsloth/LFM2.5-1.2B-Instruct-GGUF"
+    filename_prefix: "LFM2.5-1.2B-Instruct"
+    quant_sweep: ["Q3_K_M", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"]
+    extra_files: []

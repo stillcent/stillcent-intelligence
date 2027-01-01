@@ -1,0 +1,34 @@
+# Canonical model config: Qwen3.5-0.8B (synchronized with scripts/fetch_models.sh)
+model:
+  name: "qwen3.5-0.8b"
+  hf_model_id: "Qwen/Qwen3.5-0.8B"
+  revision: null
+  local_dir: null
+  parameter_class: "0.8B"
+  memory_class: "sub_1b"
+  gated: false
+  torch_dtype: "bfloat16"
+  attn_implementation: "sdpa"
+  trust_remote_code: false
+  max_seq_length: 2048
+  lora_target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+  chat_template:
+    enable_thinking: false
+    add_generation_prompt: true
+    extra_kwargs: {}
+    assistant_prefix: null
+    eos_token: null
+    pad_token: null
+    append_eos_to_target: true
+  gguf:
+    repo_id: "unsloth/Qwen3.5-0.8B-GGUF"
+    filename_prefix: "Qwen3.5-0.8B"
+    quant_sweep: ["Q3_K_M", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"]
+    extra_files: []

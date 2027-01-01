@@ -20,7 +20,9 @@ RESULTS/
 *.sqlite
 *.sqlite3
 pf_docker/
-MODELS/
+/MODELS/
+!configs/training/models/
+!configs/training/models/*.yaml
 *.gguf
 logs/
 .hf_cache/
