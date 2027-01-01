@@ -129,21 +129,29 @@ the comparison view.
 
 ## 4. Candidate on-device SLM slate
 
-The benchmark harness is strictly model-agnostic—model weights, chat templates,
-and quantization choices live in runtime configuration rather than hardcoded
-branches. The active evaluation slate spans sub-300M to 2B-class local GGUF
-candidates (typically swept across `Q3_K_M`, `Q4_K_M`, `Q5_K_M`, `Q6_K`,
-`Q8_0` as available):
+The benchmark and fine-tuning harnesses are strictly model-agnostic—model
+weights, HF repo IDs, chat-template flags (such as `enable_thinking: false`
+for Qwen3/Qwen3.5), LoRA target modules, and quantization sweeps live in
+`configs/training/models/*.yaml` rather than hardcoded branches. The canonical
+7-model evaluation and SFT slate (synchronized 1:1 with
+[scripts/fetch_models.sh](../scripts/fetch_models.sh) and
+`configs/training/models/`) spans 270M to 2B-class local GGUF candidates swept
+across `Q3_K_M`, `Q4_K_M`, `Q5_K_M`, `Q6_K`, and `Q8_0`:
 
-| Candidate Model | Parameter Class | Role in Slate |
-|---|---|---|
-| **LFM3-1.7B** | ~1.7B | Next-gen hybrid Liquid architecture candidate for accuracy ceiling under mobile RAM budgets |
-| **LFM2.5-1.2B-Instruct** | ~1.2B | Primary 1B-class hybrid baseline balancing speed and structured JSON reliability |
-| **Qwen3.5-0.8B / Qwen3.5-2B** | 0.8B / 2B | Compact and mid-size multilingual dense baselines (strong non-USD/EU currency handling) |
-| **FunctionGemma-270M** | ~270M | Ultra-compact function-calling / structured-output specialist for low-RAM devices and fine-tuning |
-| **Granite-4.0-Nano** | Sub-1B / Nano | Enterprise-oriented compact instruction model for structured extraction comparison |
-| **Gemma 4 E2B** | ~2B effective | Multimodal/efficient 2B-class upper-bound quality reference |
-| **1-bit Bonsai (optional track)** | Extreme-quant (`Q1_0`) | Experimental 1-bit quantization track evaluated separately when `llama.cpp` runtime support is available |
+| Candidate Model | Config YAML | Parameter Class | Memory Class | GGUF Repo (`scripts/fetch_models.sh`) | Role in Slate |
+|---|---|---|---|---|---|
+| **Gemma-3-270M-IT** | `gemma-3-270m-it.yaml` | 270M | `sub_500m` | `unsloth/gemma-3-270m-it-GGUF` | Ultra-compact low-RAM baseline & fast SFT smoke-test candidate (gated HF repo) |
+| **Qwen3-0.6B** | `qwen3-0.6b.yaml` | 0.6B | `sub_1b` | `unsloth/Qwen3-0.6B-GGUF` | Compact multilingual dense baseline (`enable_thinking: false`) |
+| **Qwen3.5-0.8B** | `qwen3.5-0.8b.yaml` | 0.8B | `sub_1b` | `unsloth/Qwen3.5-0.8B-GGUF` | Sub-1B multilingual dense baseline with strong non-USD/EU currency handling (`enable_thinking: false`) |
+| **LFM2.5-1.2B-Instruct** | `lfm2.5-1.2b-instruct.yaml` | 1.2B | `1b_class` | `unsloth/LFM2.5-1.2B-Instruct-GGUF` | Primary 1B-class hybrid baseline balancing speed and structured JSON reliability |
+| **Arcee-Lite** | `arcee-lite.yaml` | 1.5B | `2b_class` | `arcee-ai/arcee-lite-GGUF` | Compact 1.5B instruction baseline for structured extraction comparison |
+| **Qwen3-1.7B** | `qwen3-1.7b.yaml` | 1.7B | `2b_class` | `unsloth/Qwen3-1.7B-GGUF` | Mid-size multilingual dense candidate (`enable_thinking: false`) |
+| **Gemma-4-E2B-IT** | `gemma-4-e2b-it.yaml` | ~2B effective | `2b_class` | `unsloth/gemma-4-E2B-it-GGUF` (+ `Q3_K_S`, `IQ4_XS`) | 2B-class upper-bound quality reference (gated HF repo) |
+
+> **Excluded / experimental track**: 1-bit Bonsai (`Q1_0`) is currently excluded
+> from `scripts/fetch_models.sh` because `llama.cpp` runtime support for `Q1_0`
+> fails in the active environment. See [docs/TRAINING.md](TRAINING.md) for the
+> fine-tuning workflow and YAML config hierarchy.
 
 ## 5. Stateful pipeline mechanics tests
 

@@ -132,6 +132,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench_cmp.add_argument("--db", type=Path)
 
+    for cmd_name, cmd_help in (
+        ("train-sft", "run model-agnostic SFT training (or --dry-run validation)"),
+        ("train-check", "validate SFT YAML config, privacy guardrails, and export manifest"),
+    ):
+        tr = subparsers.add_parser(cmd_name, help=cmd_help)
+        tr.add_argument("--base-config", type=Path, default=None)
+        tr.add_argument("--model-config", type=Path, default=None)
+        tr.add_argument("--experiment-config", type=Path, default=None)
+        tr.add_argument("--export-dir", type=Path, default=None)
+        tr.add_argument("--output-dir", type=Path, default=None)
+        tr.add_argument(
+            "--wandb-mode",
+            choices=("offline", "online", "disabled"),
+            default=None,
+        )
+        if cmd_name == "train-sft":
+            tr.add_argument("--dry-run", action="store_true")
+
     return parser
 
 
@@ -342,6 +360,35 @@ def main(argv: Sequence[str] | None = None) -> int:
             with StudioStore(db_path) as store:
                 comparison = compare_benchmark_runs(store)
             print(json.dumps({"runs": comparison}, sort_keys=True))
+            return 0
+
+        if args.command in {"train-sft", "train-check"}:
+            from .training.train_sft import run_train_sft
+
+            def _opt_path(p: Path | None) -> Path | None:
+                if p is None:
+                    return None
+                return p if p.is_absolute() else repo_root / p
+
+            base_cfg = _opt_path(args.base_config)
+            model_cfg = _opt_path(args.model_config)
+            exp_cfg = _opt_path(args.experiment_config)
+            if base_cfg is None and exp_cfg is None:
+                default_base = repo_root / "configs" / "training" / "base_sft.yaml"
+                if default_base.is_file():
+                    base_cfg = default_base
+
+            train_summary = run_train_sft(
+                repo_root=repo_root,
+                base_config=base_cfg,
+                model_config=model_cfg,
+                experiment_config=exp_cfg,
+                export_dir=_opt_path(args.export_dir),
+                output_dir=_opt_path(args.output_dir),
+                wandb_mode=args.wandb_mode,
+                dry_run=(args.command == "train-check" or bool(getattr(args, "dry_run", False))),
+            )
+            print(json.dumps(train_summary, sort_keys=True))
             return 0
 
     except (PrivateArtifactError, ValueError, FileNotFoundError) as exc:

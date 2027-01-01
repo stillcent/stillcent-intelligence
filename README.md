@@ -129,8 +129,10 @@ ignored `PRIVATE_DATA/sms_processing/`.
 
 Dataset Studio exports leakage-verified, template-disjoint `train.jsonl`,
 `val.jsonl`, and `test.jsonl` bundles containing both Format A (offsets) and
-Format B (verbatim text-only) targets for model-agnostic Google Colab QLoRA
-fine-tuning, evaluated head-to-head via `benchmark-run`.
+Format B (verbatim text-only) targets for model-agnostic SFT (BF16 LoRA, BF16
+Full FT, and QLoRA) driven by `configs/training/` YAML configs, tracked with
+aggregate-only metrics, and evaluated head-to-head via `benchmark-run`. See
+[Training guide](docs/TRAINING.md) for the full Phase 0–1 workflow.
 
 ## Privacy and benchmark rules
 
@@ -147,6 +149,7 @@ fine-tuning, evaluated head-to-head via `benchmark-run`.
 - [Architecture](docs/ARCHITECTURE.md) — unified `alert-pipeline/2` stages, contracts, reconciliation, asset sync, status vocabulary, and fine-tuning architecture
 - [Dataset Studio guide](docs/DATASET_STUDIO.md) — plain SQLite Dataset Studio, 27-category collapse, visualization dashboard, Tap-the-Word labeling, interactive local SLM playground/X-Ray & slice runs, synthetic generator, splits, and Colab export
 - [Benchmark guide](docs/BENCHMARK.md) — dual-format Format A vs. Format B GGUF harness, 4 metric groups, and candidate SLM slate
+- [Training guide](docs/TRAINING.md) — Phase 0–1 model-agnostic SFT architecture, YAML config hierarchy, aggregate-only W&B privacy contract, and WSL2 RTX 4070 workflow
 - [WSL and local setup](docs/WSL_AND_LOCAL_SETUP.md) — WSL Ubuntu `.venv`, native WSL2 `ext4` CUDA setup, CI parity, macOS Apple FM, and local archive utilities
 - [Repository & agent instructions](AGENTS.md) — canonical rules for humans and coding agents
 - [Contributing guide](CONTRIBUTING.md) — branch, testing, contract-sync, and PR workflow
