@@ -414,7 +414,10 @@ def build_hf_eval_callback(
             if model is None:
                 return control
             was_training = model.training
+            prev_use_cache = getattr(getattr(model, "config", None), "use_cache", None)
             model.eval()
+            if prev_use_cache is not None:
+                model.config.use_cache = True
             device = next(model.parameters()).device
 
             def _generate(prompt_messages: Sequence[Mapping[str, str]]) -> tuple[str, int, int]:
@@ -442,8 +445,13 @@ def build_hf_eval_callback(
             try:
                 result = evaluator.run_eval(_generate, step=int(state.global_step))
                 if isinstance(metrics, dict):
-                    metrics.update(result["flat"])
+                    for key, value in result["flat"].items():
+                        metrics[key] = value
+                        if not key.startswith("eval_"):
+                            metrics[f"eval_{key}"] = value
             finally:
+                if prev_use_cache is not None:
+                    model.config.use_cache = prev_use_cache
                 if was_training:
                     model.train()
             return control
