@@ -341,6 +341,7 @@ def run_train_sft(
         greater_is_better=config.training.greater_is_better,
         dataloader_num_workers=config.training.dataloader_num_workers,
         seed=config.training.seed,
+        max_length=config.model.max_seq_length,
         packing=config.training.packing,
         report_to="none",
     )
